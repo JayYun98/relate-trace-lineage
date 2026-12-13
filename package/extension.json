@@ -1,11 +1,16 @@
 {
   "kind": "command",
   "name": "trace-lineage",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "protocol": "2025-06-18",
   "flags": [
     {"kind": "string", "name": "base", "default": ""},
-    {"kind": "string", "name": "head", "default": ""}
+    {"kind": "string", "name": "head", "default": ""},
+    {"kind": "string", "name": "input-format", "default": "jsonl"},
+    {"kind": "integer", "name": "report-version", "default": 2},
+    {"kind": "integer", "name": "min-latency-ms", "default": 5},
+    {"kind": "string", "name": "profile-pair", "default": ""},
+    {"kind": "boolean", "name": "normalize", "default": false}
   ],
   "commit": "per-batch",
   "executable": "trace-lineage.py"

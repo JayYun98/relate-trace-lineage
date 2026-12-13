@@ -1,0 +1,177 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {},
+      "scopeSpans": [
+        {
+          "scope": {
+            "name": "trace-lineage.example"
+          },
+          "spans": [
+            {
+              "name": "synthetic omitted span detail",
+              "traceId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "spanId": "2000000000000000",
+              "attributes": [
+                {
+                  "key": "db.query.text",
+                  "value": {
+                    "stringValue": "SYNTHETIC_QUERY_TEXT_IGNORE_ME"
+                  }
+                }
+              ]
+            },
+            {
+              "name": "db attempt",
+              "traceId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "spanId": "000000000000000a",
+              "parentSpanId": "2000000000000000",
+              "startTimeUnixNano": "1770000000000000000",
+              "endTimeUnixNano": "1770000000004000000",
+              "status": {
+                "code": 2,
+                "message": "SYNTHETIC_STATUS_DETAIL_IGNORE_ME"
+              },
+              "attributes": [
+                {
+                  "key": "trace_lineage.role",
+                  "value": {
+                    "stringValue": "db.attempt"
+                  }
+                },
+                {
+                  "key": "trace_lineage.case",
+                  "value": {
+                    "stringValue": "case-a"
+                  }
+                },
+                {
+                  "key": "trace_lineage.tool_call",
+                  "value": {
+                    "stringValue": "lookup"
+                  }
+                },
+                {
+                  "key": "trace_lineage.query_shape",
+                  "value": {
+                    "stringValue": "item.lookup"
+                  }
+                },
+                {
+                  "key": "trace_lineage.attempt",
+                  "value": {
+                    "intValue": "1"
+                  }
+                },
+                {
+                  "key": "trace_lineage.plan_cache",
+                  "value": {
+                    "stringValue": "miss"
+                  }
+                },
+                {
+                  "key": "trace_lineage.parse_ns",
+                  "value": {
+                    "intValue": "500000"
+                  }
+                },
+                {
+                  "key": "trace_lineage.plan_ns",
+                  "value": {
+                    "intValue": "500000"
+                  }
+                },
+                {
+                  "key": "trace_lineage.execute_ns",
+                  "value": {
+                    "intValue": "2000000"
+                  }
+                },
+                {
+                  "key": "db.query.text",
+                  "value": {
+                    "stringValue": "SYNTHETIC_QUERY_TEXT_IGNORE_ME"
+                  }
+                }
+              ]
+            },
+            {
+              "name": "db attempt",
+              "traceId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "spanId": "000000000000000b",
+              "parentSpanId": "2000000000000000",
+              "startTimeUnixNano": "1770000000030000000",
+              "endTimeUnixNano": "1770000000048000000",
+              "status": {
+                "code": 1,
+                "message": "SYNTHETIC_STATUS_DETAIL_IGNORE_ME"
+              },
+              "attributes": [
+                {
+                  "key": "trace_lineage.role",
+                  "value": {
+                    "stringValue": "db.attempt"
+                  }
+                },
+                {
+                  "key": "trace_lineage.case",
+                  "value": {
+                    "stringValue": "case-a"
+                  }
+                },
+                {
+                  "key": "trace_lineage.tool_call",
+                  "value": {
+                    "stringValue": "lookup"
+                  }
+                },
+                {
+                  "key": "trace_lineage.query_shape",
+                  "value": {
+                    "stringValue": "item.lookup"
+                  }
+                },
+                {
+                  "key": "trace_lineage.attempt",
+                  "value": {
+                    "intValue": "2"
+                  }
+                },
+                {
+                  "key": "trace_lineage.plan_cache",
+                  "value": {
+                    "stringValue": "hit-template"
+                  }
+                },
+                {
+                  "key": "trace_lineage.parse_ns",
+                  "value": {
+                    "intValue": "500000"
+                  }
+                },
+                {
+                  "key": "trace_lineage.plan_ns",
+                  "value": {
+                    "intValue": "500000"
+                  }
+                },
+                {
+                  "key": "trace_lineage.execute_ns",
+                  "value": {
+                    "intValue": "15000000"
+                  }
+                },
+                {
+                  "key": "db.query.text",
+                  "value": {
+                    "stringValue": "SYNTHETIC_QUERY_TEXT_IGNORE_ME"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

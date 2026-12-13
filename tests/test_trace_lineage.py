@@ -46,7 +46,7 @@ class TraceLineageTest(unittest.TestCase):
         self.row = json.loads(BASE.read_text().splitlines()[0])
 
     def test_mcp_parity_with_legacy_cypher(self):
-        child, messages = run_child({"base": BASE.name, "head": HEAD.name})
+        child, messages = run_child({"base": BASE.name, "head": HEAD.name, "report-version": 1})
         self.assertEqual((child.returncode, child.stderr), (0, ""))
         self.assertEqual(messages[:2], [
             {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
@@ -62,7 +62,7 @@ class TraceLineageTest(unittest.TestCase):
         arguments = report["params"]["arguments"]
         self.assertEqual(set(arguments), {"text"})
         self.assertEqual(len(arguments["text"].splitlines()), 1)
-        self.assertEqual(json.loads(arguments["text"]), EXPECTED)
+        self.assertEqual(arguments["text"], json.dumps(EXPECTED, separators=(",", ":")))
 
     def test_report_is_deterministic_when_rows_are_reordered(self):
         lines = HEAD.read_text().splitlines()
@@ -76,7 +76,7 @@ class TraceLineageTest(unittest.TestCase):
 
     def test_empty_inputs_are_valid(self):
         self.input.touch()
-        self.assertEqual(WALK(dict.fromkeys(("base", "head"), str(self.input))),
+        self.assertEqual(WALK({"base": str(self.input), "head": str(self.input), "report-version": 1}),
                          {"missing_cases": {"base": [], "head": []}, "groups": []})
 
     def assert_rejected(self, envelope, error_prefix="invalid trace metadata:"):

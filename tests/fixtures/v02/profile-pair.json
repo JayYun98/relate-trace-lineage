@@ -1,0 +1,7 @@
+{
+  "case": "case-a",
+  "tool_call": "lookup",
+  "query_shape": "item.lookup",
+  "base": "profile-base.json",
+  "head": "profile-head.json"
+}

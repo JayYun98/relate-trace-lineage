@@ -1,0 +1,121 @@
+# Trace Lineage tools and how-to
+
+Trace Lineage uses one Relate extension command. All operations below use
+files already on disk. The extension opens no network connection and sends
+only its report to the Relate host.
+
+## Tool list
+
+Set `--database :memory:` so the host uses an isolated in-memory store.
+Use the explicit input format when reading OTLP.
+
+| Task | Flags after `relate run trace-lineage --database :memory:` |
+| --- | --- |
+| Compare normalized attempts | `--base before.jsonl --head after.jsonl` |
+| Compare OpenTelemetry exports | `--input-format otlp-json --base before.otlp.json --head after.otlp.json` |
+| Extract sanitized attempt records | `--normalize --input-format otlp-json --base run.otlp.json` |
+| Compare with saved PROFILE evidence | Add `--profile-pair pair.json` |
+| Use the v0.1 JSONL report contract | Add `--report-version 1` |
+| Tune latency reporting | Add `--min-latency-ms N` (default 5; integer) |
+
+The compare command writes one JSON object to stdout. Redirect it to a
+file to keep it. Failures return a nonzero exit and no report. Inputs are
+limited to 4 MiB per file and 5,000 selected attempts across the run.
+
+To save normalized records as JSONL:
+
+```sh
+relate run trace-lineage --database :memory: --normalize \
+  --input-format otlp-json --base run.otlp.json > normalized.json
+jq -c '.rows[]' normalized.json > run.jsonl
+```
+
+## Capture a run
+
+Use the same stable case, tool call, and query shape labels in each run.
+Record one DB attempt span per actual attempt inside the tool call's trace.
+For HTTP, capture Relate's `timings.parse_ms`, `plan_ms`, `execute_ms`,
+and `planCache` when present. Convert milliseconds to integer nanoseconds
+for the fields below. Use the span's own start and end for caller-observed
+duration, and set an explicit OTLP status when known. For streaming
+responses, check the body for query errors too.
+
+Save the exported spans as [OTLP JSON](https://opentelemetry.io/docs/specs/otlp/#json-protobuf-encoding),
+either one `ExportTraceServiceRequest` object or one such object per line.
+The adapter looks in `resourceSpans[].scopeSpans[].spans[]`. It selects only
+spans with the attribute `trace_lineage.role = "db.attempt"` and uses an
+allowlist. Other spans, raw query text, parameters, status messages, and
+result rows are not copied. If none are marked, add the labels at capture
+time; the adapter cannot infer stable case and query labels from raw text.
+
+| OTLP span attribute | Type | Meaning |
+| --- | --- | --- |
+| `trace_lineage.role` | string | Required marker: `db.attempt` |
+| `trace_lineage.case` | string | Stable case label across runs |
+| `trace_lineage.tool_call` | string | Stable call label within the case |
+| `trace_lineage.query_shape` | string | Stable normalized query label |
+| `trace_lineage.attempt` | integer | Ordinal within a case and tool call, starting at 1 |
+| `trace_lineage.db_reads` | integer | Optional measured work count; omit if unavailable |
+| `trace_lineage.parse_ns`, `trace_lineage.plan_ns`, `trace_lineage.execute_ns` | integer | Optional engine phase durations |
+| `trace_lineage.plan_cache` | string | Optional: `miss`, `hit-raw-fastpath`, `hit-template`, `replan`, or `bypassed` |
+
+Native OTLP span IDs, parent ID, start and end times, and status are read
+directly. Status `OK`/1 and `ERROR`/2 are counted; unset status is unknown.
+Use local files; this command does not collect spans or connect to Tempo.
+
+### Normalized JSONL
+
+One object per line. Required keys: `case`, `tool_call`, `query_shape`,
+`trace_id`, `span_id`, `attempt`. Optional: `parent_span_id`, `duration_ns`,
+`parse_ns`, `plan_ns`, `execute_ns`, `db_reads`, `status` (`ok`/`error`),
+`plan_cache`, and `arm` (`base` or `head`, if supplied). Use null or omit an
+unmeasured value. Labels use up to 64 ASCII letters, digits, dots,
+underscores, or hyphens; query shapes use lowercase. IDs use nonzero
+lowercase hex (32 trace digits, 16 span digits). Use one distinct trace
+per case and arm, unique span IDs within a trace, and unique attempt
+ordinals per tool call and trace across its query shapes.
+
+## Interpret a comparison
+
+Read `groups` by case, tool call, and query shape. In report version 2,
+`signals` names independent increases in attempts, failures, duration,
+database reads, and plan-cache misses. Deltas are head minus base.
+Optional totals are null when any attempt lacks that measurement. A
+matched pair can flag more attempts even when DB reads are unknown.
+The legacy `regression` field still means both attempts and DB reads rose.
+Use `missing_cases` and `shape_changed` for unmatched groups.
+
+Duration is the sum of attempt spans, subject to `--min-latency-ms` for its
+signal. Concurrent spans can overlap. Treat elapsed run time, summed
+attempt time, and measured engine phase time as different measurements.
+Parent span IDs identify the parent of a span; their presence alone
+does not establish why the agent retried.
+
+## Attach a PROFILE pair
+
+When a compare report identifies a slow or expensive shape, replay a
+known read query with the same inputs and equivalent graph data. For an
+index test, change only the intended index configuration between runs.
+Use a read-only store or a disposable copy. `PROFILE` executes the query.
+
+```sh
+relate query --database ./baseline.rl --read-only --mode envelope \
+  'PROFILE MATCH (n:Item) WHERE n.id = 42 RETURN n.id AS id' > base.profile.json
+relate query --database ./candidate.rl --read-only --mode envelope \
+  'PROFILE MATCH (n:Item) WHERE n.id = 42 RETURN n.id AS id' > head.profile.json
+```
+
+Write `pair.json` with the group's exact labels. Use relative capture paths under the pair file's directory. Use only files
+you want the tool to read.
+
+```json
+{"case":"case-a","tool_call":"lookup","query_shape":"item.lookup",
+ "base":"base.profile.json","head":"head.profile.json"}
+```
+
+Rerun compare with `--profile-pair pair.json`. It accepts a Relate CLI
+envelope or HTTP `profiledQueryPlan`. In the report, `profile.tree_diff`
+identifies the selected group's operator changes. Inspect operator types and
+available counters by tree position; absent counters remain unknown.
+A matching tree does not prove result equality. The comparison does not
+sum nested operator counters or mix replay metrics into trace metrics.

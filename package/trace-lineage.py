@@ -14,11 +14,30 @@ import sys
 
 PROTOCOL_VERSION = "2025-06-18"
 NAME = "trace-lineage"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 ARMS = ("base", "head")
 MAX_INPUT_BYTES = 4 * 1024**2
 MAX_ROWS = 5000
 MAX_COUNTER = 10**12
+UINT64_MAX = 2**64 - 1
+INT64_MAX = 2**63 - 1
+MAX_REPORT_BYTES = 7 * 1024**2
+MAX_PLAN_DEPTH = 64
+MAX_PLAN_OPERATORS = 4096
+TIMINGS = ("duration_ns", "parse_ns", "plan_ns", "execute_ns")
+PLAN_CACHE = ("miss", "hit-raw-fastpath", "hit-template", "replan", "bypassed")
+EXTRA_TOTALS = (*TIMINGS, "failed_attempts", "plan_cache_misses")
+SIGNALS = (
+    ("attempts", "attempts_up"),
+    ("failed_attempts", "failures_up"),
+    ("duration_ns", "duration_up"),
+    ("db_reads", "db_reads_up"),
+    ("plan_cache_misses", "plan_cache_misses_up"),
+)
+OTLP_PREFIX = "trace_lineage."
+OTLP_STRINGS = ("case", "tool_call", "query_shape", "plan_cache")
+OTLP_INTS = ("attempt", "db_reads", "parse_ns", "plan_ns", "execute_ns")
+OPERATOR_TYPE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\([A-Za-z][A-Za-z0-9_]*\))?")
 IDENTIFIERS = {
     "case": r"[A-Za-z0-9_.-]{1,64}",
     "tool_call": r"[A-Za-z0-9_.-]{1,64}",
@@ -52,9 +71,9 @@ def open_nonblocking(path, flags):
     return os.open(path, flags | os.O_NONBLOCK)
 
 
-def read_jsonl(path):
+def read_file(path, opener=open_nonblocking):
     try:
-        with open(path, "rb", opener=open_nonblocking) as source:
+        with open(path, "rb", opener=opener) as source:
             if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
                 raise InvalidInput("expected a regular input file")
             data = source.read(MAX_INPUT_BYTES + 1)
@@ -62,15 +81,146 @@ def read_jsonl(path):
         raise InvalidInput("could not read input file") from None
     if len(data) > MAX_INPUT_BYTES:
         raise InvalidInput(f"file size limit is {MAX_INPUT_BYTES} bytes")
-    for line in io.BytesIO(data):
-        try:
-            yield json.loads(line.decode("utf-8"), object_pairs_hook=unique_object,
-                             parse_constant=invalid_constant)
-        except (InvalidInput, ValueError, RecursionError):
-            raise InvalidInput("expected valid UTF-8 JSON with unique object keys") from None
+    return data
 
 
-def validate_rows(sources):
+def decode_json(data):
+    return json.loads(data.decode("utf-8"), object_pairs_hook=unique_object,
+                      parse_constant=invalid_constant)
+
+
+def load_json(data):
+    try:
+        return decode_json(data)
+    except (InvalidInput, ValueError, RecursionError):
+        raise InvalidInput("expected valid UTF-8 JSON with unique object keys") from None
+
+
+def read_jsonl(path):
+    for line in io.BytesIO(read_file(path)):
+        yield load_json(line)
+
+
+def otlp_envelopes(data):
+    try:
+        envelope = decode_json(data)
+    except json.JSONDecodeError:
+        for line in io.BytesIO(data):
+            if line.strip():
+                yield load_json(line)
+    except (InvalidInput, ValueError, RecursionError):
+        raise InvalidInput("expected valid UTF-8 JSON with unique object keys") from None
+    else:
+        yield envelope
+
+
+def otlp_objects(parent, key, *, required=False):
+    values = parent.get(key, None if required else [])
+    if not isinstance(values, list):
+        raise InvalidInput(f"invalid OTLP {key} array")
+    for value in values:
+        if not isinstance(value, dict):
+            raise InvalidInput(f"invalid OTLP {key} item")
+        yield value
+
+
+def uint(value, maximum, label, *, decimal_string=False):
+    if (decimal_string and isinstance(value, str)
+            and re.fullmatch(r"0|[1-9][0-9]{0,19}", value)):
+        value = int(value)
+    if type(value) is not int or not 0 <= value <= maximum:
+        raise InvalidInput(f"invalid {label}")
+    return value
+
+
+def identifier(key, value):
+    pattern = IDENTIFIERS["span_id" if key == "parent_span_id" else key]
+    if not isinstance(value, str) or not re.fullmatch(pattern, value):
+        raise InvalidInput(f"invalid {key} identifier")
+    return value
+
+
+def otlp_row(span):
+    attributes = span.get("attributes", [])
+    if not isinstance(attributes, list):
+        raise InvalidInput("invalid OTLP span attributes")
+    roles = [
+        attr.get("value") for attr in attributes
+        if isinstance(attr, dict) and attr.get("key") == OTLP_PREFIX + "role"
+    ]
+    if not any(isinstance(role, dict) and role.get("stringValue") == "db.attempt"
+               for role in roles):
+        return None
+    if roles != [{"stringValue": "db.attempt"}]:
+        raise InvalidInput("invalid or duplicate OTLP role attribute")
+
+    row = {}
+    for attr in attributes:
+        key = attr.get("key") if isinstance(attr, dict) else None
+        if not isinstance(key, str) or not key.startswith(OTLP_PREFIX):
+            continue
+        field = key[len(OTLP_PREFIX):]
+        if field in OTLP_STRINGS:
+            kind = "stringValue"
+        elif field in OTLP_INTS:
+            kind = "intValue"
+        else:
+            continue
+        value = attr.get("value")
+        if field in row or not isinstance(value, dict) or set(value) != {kind}:
+            raise InvalidInput(f"invalid or duplicate OTLP {field} attribute")
+        value = value[kind]
+        if kind == "intValue":
+            value = uint(value, INT64_MAX, f"OTLP {field} attribute", decimal_string=True)
+        elif not isinstance(value, str):
+            raise InvalidInput(f"invalid OTLP {field} attribute")
+        row[field] = value
+
+    for source, field in (("traceId", "trace_id"), ("spanId", "span_id"),
+                          ("parentSpanId", "parent_span_id")):
+        value = span.get(source)
+        if field == "parent_span_id" and (source not in span or value == ""):
+            continue
+        if not isinstance(value, str) or not value.isascii():
+            raise InvalidInput(f"invalid OTLP {field} identifier")
+        row[field] = value.lower()
+
+    times = {
+        key: uint(span[key], UINT64_MAX, f"OTLP {key}", decimal_string=True)
+        for key in ("startTimeUnixNano", "endTimeUnixNano") if key in span
+    }
+    if len(times) == 2:
+        duration = times["endTimeUnixNano"] - times["startTimeUnixNano"]
+        if duration < 0:
+            raise InvalidInput("OTLP span end time precedes start time")
+        row["duration_ns"] = duration
+
+    status = span.get("status", {})
+    if not isinstance(status, dict):
+        raise InvalidInput("invalid OTLP span status")
+    code = uint(status.get("code", 0), 2, "OTLP status code")
+    if code:
+        row["status"] = "ok" if code == 1 else "error"
+    return row
+
+
+def read_otlp(path):
+    found = False
+    for envelope in otlp_envelopes(read_file(path)):
+        if not isinstance(envelope, dict):
+            raise InvalidInput("expected an OTLP export object")
+        for resource in otlp_objects(envelope, "resourceSpans", required=True):
+            for scope in otlp_objects(resource, "scopeSpans"):
+                for span in otlp_objects(scope, "spans"):
+                    row = otlp_row(span)
+                    if row is not None:
+                        found = True
+                        yield row
+    if not found:
+        raise InvalidInput("no OTLP spans with trace_lineage.role=db.attempt")
+
+
+def validate_rows(sources, report_version):
     count, spans, ordinals = 0, set(), set()
     trace_roots, root_traces = {}, {}
     for arm, events in sources:
@@ -82,20 +232,35 @@ def validate_rows(sources):
                 raise InvalidInput("expected a JSON object per row")
             if event.get("arm", arm) != arm:
                 raise InvalidInput("row arm conflicts with input flag")
-            row = {}
-            for key, pattern in IDENTIFIERS.items():
-                value = event.get(key)
-                if not isinstance(value, str) or not re.fullmatch(pattern, value):
-                    raise InvalidInput(f"invalid {key} identifier")
-                row[key] = value
+            row = {key: identifier(key, event.get(key)) for key in IDENTIFIERS}
             trace_id, span_id = row["trace_id"], row["span_id"]
             if trace_id == "0" * 32 or span_id == "0" * 16:
                 raise InvalidInput("zero trace or span ID")
             attempt, reads = event.get("attempt"), event.get("db_reads")
             if type(attempt) is not int or not 1 <= attempt <= MAX_COUNTER:
                 raise InvalidInput("invalid attempt counter")
-            if reads is not None and (type(reads) is not int or not 0 <= reads <= MAX_COUNTER):
-                raise InvalidInput("invalid db_reads counter")
+            if reads is not None:
+                uint(reads, MAX_COUNTER, "db_reads counter")
+            row["attempt"] = attempt
+            if "db_reads" in event:
+                row["db_reads"] = reads
+
+            if report_version == 2:
+                parent = event.get("parent_span_id")
+                if parent is not None:
+                    identifier("parent_span_id", parent)
+                    if parent == "0" * 16:
+                        raise InvalidInput("zero parent span ID")
+                    row["parent_span_id"] = parent
+                for metric in TIMINGS:
+                    if event.get(metric) is not None:
+                        row[metric] = uint(event[metric], UINT64_MAX, metric)
+                for field, choices in (("status", ("ok", "error")), ("plan_cache", PLAN_CACHE)):
+                    value = event.get(field)
+                    if value is not None:
+                        if value not in choices:
+                            raise InvalidInput(f"invalid {field}")
+                        row[field] = value
 
             span = trace_id, span_id
             ordinal = trace_id, row["tool_call"], attempt
@@ -107,20 +272,45 @@ def validate_rows(sources):
                 raise InvalidInput("expected one distinct trace per arm and case")
             spans.add(span)
             ordinals.add(ordinal)
-            yield arm, row, reads
+            yield arm, row
 
 
-def compare(rows):
+def add_total(side, field, value):
+    if value is None:
+        side[field] = None
+    elif side[field] is not None:
+        side[field] += value
+
+
+def total_delta(base, head, field):
+    if base is None or head is None or base[field] is None or head[field] is None:
+        return None
+    return head[field] - base[field]
+
+
+def compare(rows, report_version, min_latency_ns):
     groups, calls = {}, {arm: set() for arm in ARMS}
-    for arm, row, reads in rows:
+    for arm, row in rows:
         key = row["case"], row["tool_call"], row["query_shape"]
         sides = groups.setdefault(key, {})
-        side = sides.setdefault(arm, {"trace_id": row["trace_id"], "attempts": 0, "db_reads": 0})
+        if arm not in sides:
+            sides[arm] = {"trace_id": row["trace_id"], "attempts": 0, "db_reads": 0}
+            if report_version == 2:
+                sides[arm].update(dict.fromkeys(EXTRA_TOTALS, 0), spans=[])
+        side = sides[arm]
         side["attempts"] += 1
-        if reads is None:
-            side["db_reads"] = None
-        elif side["db_reads"] is not None:
-            side["db_reads"] += reads
+        add_total(side, "db_reads", row.get("db_reads"))
+        if report_version == 2:
+            for metric in TIMINGS:
+                add_total(side, metric, row.get(metric))
+            for field, metric, counted in (("status", "failed_attempts", "error"),
+                                           ("plan_cache", "plan_cache_misses", "miss")):
+                value = row.get(field)
+                add_total(side, metric, None if value is None else int(value == counted))
+            side["spans"].append({
+                "attempt": row["attempt"], "span_id": row["span_id"],
+                "parent_span_id": row.get("parent_span_id"),
+            })
         calls[arm].add(key[:2])
 
     cases = {arm: {case for case, _ in calls[arm]} for arm in ARMS}
@@ -131,24 +321,141 @@ def compare(rows):
     comparisons = []
     for key, sides in sorted(groups.items()):
         base, head = (sides.get(arm) for arm in ARMS)
-        attempt_delta = db_reads_delta = None
+        attempt_delta = total_delta(base, head, "attempts")
+        db_reads_delta = total_delta(base, head, "db_reads")
         shape_changed = False
         if base is not None and head is not None:
             status = "paired"
-            attempt_delta = head["attempts"] - base["attempts"]
-            if base["db_reads"] is not None and head["db_reads"] is not None:
-                db_reads_delta = head["db_reads"] - base["db_reads"]
         else:
             present, missing = ARMS if base is not None else ARMS[::-1]
             status = f"{present}_only"
             shape_changed = key[:2] in calls[missing]
-        comparisons.append({
+        group = {
             **dict(zip(GROUP_KEY, key)), "status": status, "shape_changed": shape_changed,
             "base": base, "head": head, "attempt_delta": attempt_delta,
             "db_reads_delta": db_reads_delta,
             "regression": db_reads_delta is not None and db_reads_delta > 0 and attempt_delta > 0,
-        })
-    return {"missing_cases": missing_cases, "groups": comparisons}
+        }
+        if report_version == 2:
+            for side in sides.values():
+                side["spans"].sort(key=lambda span: span["attempt"])
+            deltas = None
+            signals = []
+            if status == "paired":
+                deltas = {"attempts": attempt_delta, "db_reads": db_reads_delta}
+                deltas.update({field: total_delta(base, head, field) for field in EXTRA_TOTALS})
+                for field, signal in SIGNALS:
+                    delta = deltas[field]
+                    if delta is not None and delta > 0 and (
+                        field != "duration_ns" or delta >= min_latency_ns
+                    ):
+                        signals.append(signal)
+            group.update(deltas=deltas, signals=signals)
+        comparisons.append(group)
+    report = {} if report_version == 1 else {"schema_version": 2}
+    report.update(missing_cases=missing_cases, groups=comparisons)
+    return report
+
+
+def read_profile(data):
+    envelope = load_json(data)
+    if not isinstance(envelope, dict) or "queryPlan" in envelope:
+        raise InvalidInput("expected a PROFILE JSON envelope")
+    http = "profiledQueryPlan" in envelope
+    root = envelope.get("profiledQueryPlan" if http else "plan")
+    operators = {}
+
+    def visit(node, path):
+        if len(path) > MAX_PLAN_DEPTH or len(operators) >= MAX_PLAN_OPERATORS:
+            raise InvalidInput("PROFILE plan size or depth limit exceeded")
+        if not isinstance(node, dict):
+            raise InvalidInput("invalid PROFILE operator")
+        operator = node.get("operatorType")
+        if isinstance(operator, str) and http and operator.endswith("@relate"):
+            operator = operator[:-len("@relate")]
+        if not isinstance(operator, str) or len(operator) > 64 or not OPERATOR_TYPE.fullmatch(operator):
+            raise InvalidInput("invalid PROFILE operator type")
+
+        args = node.get("arguments" if http else "args", {})
+        children = node.get("children", [])
+        if not isinstance(args, dict) or not isinstance(children, list):
+            raise InvalidInput("invalid PROFILE operator arguments or children")
+        entry = {"operator_type": operator}
+        for metric, arg, http_field in (("rows", "Rows", "records"),
+                                         ("db_hits", "DbHits", "dbHits"),
+                                         ("time_ns", "TimeNs", "time")):
+            value = args.get(arg)
+            if value is None and http:
+                value = node.get(http_field)
+                if metric == "time_ns" and value is not None:
+                    if type(value) not in (int, float) or not 0 <= value <= UINT64_MAX / 10**6:
+                        raise InvalidInput("invalid PROFILE time")
+                    value = round(value * 10**6)
+            entry[metric] = None if value is None else uint(value, UINT64_MAX, f"PROFILE {metric}")
+        operators[path] = entry
+        for index, child in enumerate(children):
+            visit(child, (*path, index))
+
+    visit(root, ())
+    if not http and not any(
+        any(entry[field] is not None for field in ("rows", "db_hits", "time_ns"))
+        for entry in operators.values()
+    ):
+        raise InvalidInput("CLI plan has no measured PROFILE metrics")
+    return operators
+
+
+def profile_opener(directory, directory_fd):
+    def open_profile(path, flags):
+        if os.path.isabs(path) or ".." in path.split(os.sep):
+            raise InvalidInput("PROFILE paths must stay inside the pair directory")
+        resolved = os.path.realpath(os.path.join(directory, path))
+        if os.path.commonpath((directory, resolved)) != directory:
+            raise InvalidInput("PROFILE paths must stay inside the pair directory")
+        parts = os.path.relpath(resolved, directory).split(os.sep)
+        fd = os.dup(directory_fd)
+        try:
+            for part in parts[:-1]:
+                child_fd = os.open(part, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                os.close(fd)
+                fd = child_fd
+            return os.open(parts[-1], flags | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=fd)
+        finally:
+            os.close(fd)
+
+    return open_profile
+
+
+def profile_diff(path, groups):
+    pair = load_json(read_file(path))
+    if not isinstance(pair, dict):
+        raise InvalidInput("expected a PROFILE pair object")
+    fields = ("case", "tool_call", "query_shape")
+    key = tuple(identifier(field, pair.get(field)) for field in fields)
+    identity = dict(zip(GROUP_KEY, key))
+    if not any(group["status"] == "paired" and all(group[k] == v for k, v in identity.items())
+               for group in groups):
+        raise InvalidInput("PROFILE pair must select a paired group")
+    if any(not isinstance(pair.get(arm), str) or not pair[arm] for arm in ARMS):
+        raise InvalidInput("expected base and head PROFILE paths")
+    directory = os.path.realpath(os.path.dirname(path) or ".")
+    try:
+        directory_fd = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        raise InvalidInput("could not open PROFILE pair directory") from None
+    try:
+        opener = profile_opener(directory, directory_fd)
+        base, head = (read_profile(read_file(pair[arm], opener)) for arm in ARMS)
+    finally:
+        os.close(directory_fd)
+    operators = [
+        {"path": path, "base": base.get(path), "head": head.get(path)}
+        for path in sorted(base.keys() | head.keys())
+    ]
+    same_tree = base.keys() == head.keys() and all(
+        node["operator_type"] == head[path]["operator_type"] for path, node in base.items()
+    )
+    return {**identity, "tree_diff": {"same_tree": same_tree, "operators": operators}}
 
 
 def read_message():
@@ -193,9 +500,12 @@ class Client:
         return envelope
 
     def report(self, report):
+        text = json.dumps(report, separators=(",", ":"))
+        if len(json.dumps(text)) > MAX_REPORT_BYTES:
+            raise InvalidInput("encoded report size limit is 7 MiB")
         result = self.request("tools/call", {
             "name": "report_output",
-            "arguments": {"text": json.dumps(report, separators=(",", ":"))},
+            "arguments": {"text": text},
         })
         if result.get("isError") is not False or result.get("content") != [
             {"type": "text", "text": "{}"}
@@ -204,10 +514,41 @@ class Client:
 
 
 def walk(envelope):
-    if any(not isinstance(envelope.get(arm), str) or not envelope[arm] for arm in ARMS):
-        raise InvalidInput("supply both --base and --head JSONL paths")
-    sources = ((arm, read_jsonl(envelope[arm])) for arm in ARMS)
-    return compare(validate_rows(sources))
+    input_format = envelope.get("input-format", "jsonl")
+    report_version = envelope.get("report-version", 2)
+    min_latency_ms = envelope.get("min-latency-ms", 5)
+    profile_pair = envelope.get("profile-pair", "")
+    normalize = envelope.get("normalize", False)
+    if input_format not in ("jsonl", "otlp-json"):
+        raise InvalidInput("--input-format must be jsonl or otlp-json")
+    if type(report_version) is not int or report_version not in (1, 2):
+        raise InvalidInput("--report-version must be 1 or 2")
+    if type(min_latency_ms) is not int or min_latency_ms < 0:
+        raise InvalidInput("--min-latency-ms must be a nonnegative integer")
+    if not isinstance(profile_pair, str):
+        raise InvalidInput("--profile-pair must be a file path")
+    if type(normalize) is not bool:
+        raise InvalidInput("--normalize must be boolean")
+    if any(not isinstance(envelope.get(arm, ""), str) for arm in ARMS):
+        raise InvalidInput("--base and --head must be file paths")
+    base, head = (envelope.get(arm, "") for arm in ARMS)
+    if normalize:
+        if input_format != "otlp-json" or report_version != 2 or not base or head or profile_pair:
+            raise InvalidInput("--normalize requires --input-format otlp-json, --base and report version 2"
+                               " without --head or --profile-pair")
+        return {"schema_version": 2, "rows": [
+            row for _, row in validate_rows((("base", read_otlp(base)),), report_version)
+        ]}
+    if report_version == 1 and (input_format != "jsonl" or profile_pair):
+        raise InvalidInput("--report-version 1 requires JSONL without --profile-pair")
+    if not base or not head:
+        raise InvalidInput("supply both --base and --head input paths")
+    read = read_jsonl if input_format == "jsonl" else read_otlp
+    sources = ((arm, read(path)) for arm, path in zip(ARMS, (base, head)))
+    report = compare(validate_rows(sources, report_version), report_version, min_latency_ms * 10**6)
+    if profile_pair:
+        report["profile"] = profile_diff(profile_pair, report["groups"])
+    return report
 
 
 def main():

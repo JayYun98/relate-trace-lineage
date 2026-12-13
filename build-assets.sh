@@ -10,3 +10,7 @@ for os in darwin linux; do
         printf '%s\n' "$asset"
     done
 done
+
+skill_asset="dist/relate-trace-lineage-skill-$version.tar.gz"
+COPYFILE_DISABLE=1 tar --format=ustar -czf "$skill_asset" LICENSE -C skills relate-trace-lineage
+printf '%s\n' "$skill_asset"

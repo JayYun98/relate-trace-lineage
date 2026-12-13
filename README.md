@@ -1,116 +1,85 @@
 # Relate Trace Lineage
 
-`trace-lineage` compares sanitized query attempt metadata from a base run
-and a head run. It reports changes in attempt counts and database reads
-for the same case, tool call, and query shape.
+Compare two agent runs and find which database calls retried, slowed
+down, failed more often, or did more database work. Trace Lineage is a
+third-party Relate command extension. It reads local files, prints a JSON
+report, and does not query or modify the database.
 
-Use it after a replay or agent benchmark to find which calls retried or
-did more database work. It consumes existing trace metadata. It does not
-instrument the Relate server or export spans.
-
-## Install v0.1.0
+## Install
 
 You need the Relate CLI (tested with v1.6.0) and Python 3 on `PATH`.
 
 ```sh
-relate extension install trace-lineage --github JayYun98/relate-trace-lineage@v0.1.0
-relate run trace-lineage --database :memory: --base base.jsonl --head head.jsonl
+relate extension install trace-lineage --github JayYun98/relate-trace-lineage@v0.2.0
+relate extension list
 ```
 
-See the input fields below or use the synthetic files under
-[`tests/fixtures`](tests/fixtures/) to try the comparison.
+If Relate already has a GitHub pin for v0.1.0, review the new tag and
+[approve the new pin](https://relatedb.ai/docs/reference/cli/extension/).
+Use `--re-approve` on the install command to accept the new release or
+`--approve <full-commit-sha>` to require the commit you reviewed.
 
-## Install and run from a checkout
-
-You need a Relate CLI with MCP command extensions and Python 3 on `PATH`.
-From this directory, run:
+## Try it
 
 ```sh
-relate extension check ./package
-relate extension install trace-lineage --from ./package
-relate run trace-lineage --database :memory: \
-  --base tests/fixtures/synthetic-base.jsonl \
-  --head tests/fixtures/synthetic-head.jsonl
+git clone --branch v0.2.0 https://github.com/JayYun98/relate-trace-lineage.git
+cd relate-trace-lineage
+
+relate run trace-lineage --database :memory: --input-format otlp-json \
+  --base tests/fixtures/v02/otel-base.json \
+  --head tests/fixtures/v02/otel-head.json \
+  --profile-pair tests/fixtures/v02/profile-pair.json
 ```
 
-Relate prints one JSON object to stdout. The sample reports one
-regression for `case-a / lookup / entity.lookup`: one extra attempt and
-ten extra reads. Use shell redirection to save the report.
+The example finds one more attempt, failure, and plan cache miss. The
+sum of attempt durations grows from 8 to 22 ms. DB reads are unknown.
+The attached PROFILE files show a label scan replaced by an index seek.
+They came from a separate replay of the same synthetic lookup before and
+after creating an index; they do not add DB read counts to the traces.
 
-Both flags take paths to regular files. Relative paths resolve from the
-working directory where you invoke Relate. Use an explicit `:memory:`
-database to avoid the interactive shell on a terminal. The host opens an
-in-memory store, but the extension does not query or change it.
+## Tools and agent setup
 
-`extension check` uses empty defaults and checks the MCP handshake.
-It does not read trace files or verify a comparison. Missing or invalid
-input in a mounted run produces a diagnostic on stderr and no report.
-Relate reports child failures with exit status 1.
-
-## Input fields
-
-Each line is a UTF-8 JSON object. Empty files are valid. Blank lines and
-duplicate JSON keys are invalid. Each file can contain up to 4 MiB, with
-a total limit of 5,000 rows across both files.
-
-| Field | Accepted values |
+| Capability | Entry point |
 | --- | --- |
-| `case`, `tool_call` | Stable labels using 1 to 64 ASCII letters, digits, periods, underscores, or hyphens. |
-| `query_shape` | A stable label using the same characters, with lowercase letters only. |
-| `trace_id`, `span_id` | Nonzero lowercase hex, with 32 digits for traces and 16 for spans. |
-| `attempt` | An integer from 1 to 10¹². |
-| `db_reads` | An integer from 0 to 10¹². Omit it or use `null` if unknown. |
-| `arm` | Optional. If present, it must match the flag, `base` or `head`. |
+| Compare sanitized JSONL or OTLP JSON | `relate run trace-lineage --base ... --head ...` |
+| Convert marked OTLP spans into sanitized attempt records | `relate run trace-lineage --normalize --input-format otlp-json --base ...` |
+| Attach two saved PROFILE plans to a paired query | Add `--profile-pair pair.json` to a comparison |
+| Keep the v0.1 JSON report schema | Add `--report-version 1` when comparing JSONL |
 
-Each arm and case has one distinct trace. Span IDs must be unique within
-a trace. Attempt ordinals must be unique per trace and tool call, even
-when the query shape changes. Duplicate rows fail validation.
+The [tool reference and how-to](skills/relate-trace-lineage/references/tools.md)
+describe capture, input tags, replay, and report interpretation.
 
-Supply only sanitized metadata. The extension ignores fields outside the
-table, but includes validated case, tool, shape, and trace identifiers in
-the report. The command accepts paired JSONL files. The old standalone
-script's positional JSON array mode remains separate.
+To make the workflow discoverable by Codex, install the
+[agent skill](skills/relate-trace-lineage/SKILL.md) from your agent project's
+root:
 
-## Read the report
+```sh
+gh skill install JayYun98/relate-trace-lineage relate-trace-lineage \
+  --pin v0.2.0 --agent codex --scope project
+```
 
-`missing_cases.base` lists cases found only in head, and
-`missing_cases.head` lists cases found only in base. Both lists are sorted.
+Choose a different `--agent` for other supported agents. If your GitHub
+CLI has no `gh skill` command, copy the whole `skills/relate-trace-lineage`
+folder from the tagged checkout into the agent's skills directory
+(`.agents/skills/` for a Codex project).
 
-`groups` is sorted by case, tool call, and query shape. Each group lists
-its status, `paired`, `base_only`, or `head_only`. Each side contains the
-trace ID, attempt count, and read total, or is `null` if absent.
-`shape_changed` is true on a group with one side if the other arm contains
-the same case and tool call with another shape.
+Ask the agent to compare two run exports using Trace Lineage. The skill
+guides it to the correct command and to install the Relate package on
+demand when allowed. The skill and Relate executable are installed
+separately. The agent invokes the tools through its shell.
 
-Deltas are head minus base. Both sides must be present to compute an
-attempt delta. If a group has any unknown reads, its read total is
-`null`. A read delta requires two known totals. `regression` is true
-when both deltas are positive.
-
-## Test and build the assets
+## Develop the package
 
 ```sh
 python3 -B -m unittest discover -s tests -v
+python3 -B tests/smoke_relate.py --relate relate
+gh skill publish --dry-run
 ./build-assets.sh
 ```
 
-The script writes four local ustar archives under `dist/`. Names follow
-`trace-lineage-<version>-<os>-<arch>.tar.gz` for macOS and Linux on
-amd64 and arm64. The payload is identical for all four platforms. The
-executable uses the platform's Python 3 interpreter.
-
-Each archive contains exactly `extension.json` and the executable with
-its execute bit. For third-party distribution, attach all four to one
-GitHub Release tagged `v0.1.0`. Consumers can then pin that release:
-
-```sh
-relate extension install trace-lineage --github OWNER/REPO@v0.1.0
-```
-
-That command requires the tag and matching platform asset to have been
-published. See the [Relate extension install guide](https://github.com/relatedb/relate/blob/e218cca7e565dfac000f35b95fe07f6bbc04ab2f/docs/api/extensions/install.md).
-
-The executable embeds the [Apache 2.0 license](LICENSE) so the license
-stays with the two-file archive. The validation and report logic adapt
-the `examples/trace-lineage` prototype at `7cbb31ca`. The stdio client
-adapts Relate's generated Python template at `e218cca7`.
+The build writes four Relate archives for macOS and Linux (amd64 and
+arm64) plus a separate agent skill archive. The Relate payload contains
+only the manifest and the executable; it uses the platform's Python 3.
+The executable embeds the [Apache 2.0 license](LICENSE). Its initial
+comparison logic adapts the Trace Lineage prototype at `7cbb31ca`;
+the stdio client adapts Relate's generated Python template at `e218cca7`.
