@@ -1,0 +1,152 @@
+{
+  "missing_cases": {
+    "base": [
+      "case-head-only"
+    ],
+    "head": [
+      "case-base-only"
+    ]
+  },
+  "groups": [
+    {
+      "case_id": "case-a",
+      "tool_call": "lookup",
+      "query_shape": "entity.lookup",
+      "status": "paired",
+      "shape_changed": false,
+      "base": {
+        "trace_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "attempts": 1,
+        "db_reads": 10
+      },
+      "head": {
+        "trace_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "attempts": 2,
+        "db_reads": 20
+      },
+      "attempt_delta": 1,
+      "db_reads_delta": 10,
+      "regression": true
+    },
+    {
+      "case_id": "case-a",
+      "tool_call": "other-lookup",
+      "query_shape": "entity.lookup",
+      "status": "head_only",
+      "shape_changed": false,
+      "base": null,
+      "head": {
+        "trace_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "attempts": 1,
+        "db_reads": 1
+      },
+      "attempt_delta": null,
+      "db_reads_delta": null,
+      "regression": false
+    },
+    {
+      "case_id": "case-b",
+      "tool_call": "lookup",
+      "query_shape": "entity.lookup",
+      "status": "paired",
+      "shape_changed": false,
+      "base": {
+        "trace_id": "cccccccccccccccccccccccccccccccc",
+        "attempts": 1,
+        "db_reads": 12
+      },
+      "head": {
+        "trace_id": "dddddddddddddddddddddddddddddddd",
+        "attempts": 1,
+        "db_reads": 21
+      },
+      "attempt_delta": 0,
+      "db_reads_delta": 9,
+      "regression": false
+    },
+    {
+      "case_id": "case-base-only",
+      "tool_call": "lookup",
+      "query_shape": "entity.lookup",
+      "status": "base_only",
+      "shape_changed": false,
+      "base": {
+        "trace_id": "00000000000000000000000000000005",
+        "attempts": 1,
+        "db_reads": null
+      },
+      "head": null,
+      "attempt_delta": null,
+      "db_reads_delta": null,
+      "regression": false
+    },
+    {
+      "case_id": "case-head-only",
+      "tool_call": "lookup",
+      "query_shape": "entity.lookup",
+      "status": "head_only",
+      "shape_changed": false,
+      "base": null,
+      "head": {
+        "trace_id": "00000000000000000000000000000006",
+        "attempts": 1,
+        "db_reads": 5
+      },
+      "attempt_delta": null,
+      "db_reads_delta": null,
+      "regression": false
+    },
+    {
+      "case_id": "case-incomplete",
+      "tool_call": "lookup",
+      "query_shape": "entity.lookup",
+      "status": "paired",
+      "shape_changed": false,
+      "base": {
+        "trace_id": "00000000000000000000000000000001",
+        "attempts": 1,
+        "db_reads": 0
+      },
+      "head": {
+        "trace_id": "00000000000000000000000000000002",
+        "attempts": 2,
+        "db_reads": null
+      },
+      "attempt_delta": 1,
+      "db_reads_delta": null,
+      "regression": false
+    },
+    {
+      "case_id": "case-shape",
+      "tool_call": "lookup",
+      "query_shape": "entity.lookup",
+      "status": "base_only",
+      "shape_changed": true,
+      "base": {
+        "trace_id": "00000000000000000000000000000003",
+        "attempts": 1,
+        "db_reads": 10
+      },
+      "head": null,
+      "attempt_delta": null,
+      "db_reads_delta": null,
+      "regression": false
+    },
+    {
+      "case_id": "case-shape",
+      "tool_call": "lookup",
+      "query_shape": "entity.lookup.v2",
+      "status": "head_only",
+      "shape_changed": true,
+      "base": null,
+      "head": {
+        "trace_id": "00000000000000000000000000000004",
+        "attempts": 1,
+        "db_reads": 20
+      },
+      "attempt_delta": null,
+      "db_reads_delta": null,
+      "regression": false
+    }
+  ]
+}

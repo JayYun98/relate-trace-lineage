@@ -1,0 +1,12 @@
+{
+  "kind": "command",
+  "name": "trace-lineage",
+  "version": "0.1.0",
+  "protocol": "2025-06-18",
+  "flags": [
+    {"kind": "string", "name": "base", "default": ""},
+    {"kind": "string", "name": "head", "default": ""}
+  ],
+  "commit": "per-batch",
+  "executable": "trace-lineage.py"
+}
