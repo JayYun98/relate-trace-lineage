@@ -3,18 +3,18 @@
 Compare two agent runs and find which database calls retried, slowed
 down, failed more often, or did more database work. Trace Lineage is a
 third-party Relate command extension. It reads local files, prints a JSON
-report, and does not query or modify the database.
+report by default, and does not query or modify the database.
 
 ## Install
 
 You need the Relate CLI (tested with v1.6.0) and Python 3 on `PATH`.
 
 ```sh
-relate extension install trace-lineage --github JayYun98/relate-trace-lineage@v0.2.0
+relate extension install trace-lineage --github JayYun98/relate-trace-lineage@v0.2.1
 relate extension list
 ```
 
-If Relate already has a GitHub pin for v0.1.0, review the new tag and
+If Relate already has a GitHub pin for an older release, review the new tag and
 [approve the new pin](https://relatedb.ai/docs/reference/cli/extension/).
 Use `--re-approve` on the install command to accept the new release or
 `--approve <full-commit-sha>` to require the commit you reviewed.
@@ -22,7 +22,7 @@ Use `--re-approve` on the install command to accept the new release or
 ## Try it
 
 ```sh
-git clone --branch v0.2.0 https://github.com/JayYun98/relate-trace-lineage.git
+git clone --branch v0.2.1 https://github.com/JayYun98/relate-trace-lineage.git
 cd relate-trace-lineage
 
 relate run trace-lineage --database :memory: --input-format otlp-json \
@@ -45,6 +45,7 @@ after creating an index; they do not add DB read counts to the traces.
 | Convert marked OTLP spans into sanitized attempt records | `relate run trace-lineage --normalize --input-format otlp-json --base ...` |
 | Attach two saved PROFILE plans to a paired query | Add `--profile-pair pair.json` to a comparison |
 | Keep the v0.1 JSON report schema | Add `--report-version 1` when comparing JSONL |
+| Explore a comparison in Relate Playground | Add `--graph` and save the Cypher output |
 
 The [tool reference and how-to](skills/relate-trace-lineage/references/tools.md)
 describe capture, input tags, replay, and report interpretation.
@@ -55,7 +56,7 @@ root:
 
 ```sh
 gh skill install JayYun98/relate-trace-lineage relate-trace-lineage \
-  --pin v0.2.0 --agent codex --scope project
+  --pin v0.2.1 --agent codex --scope project
 ```
 
 Choose a different `--agent` for other supported agents. If your GitHub
@@ -67,6 +68,29 @@ Ask the agent to compare two run exports using Trace Lineage. The skill
 guides it to the correct command and to install the Relate package on
 demand when allowed. The skill and Relate executable are installed
 separately. The agent invokes the tools through its shell.
+
+## Visualize a comparison in Relate Playground
+
+Try the [ready-to-paste Cypher example](examples/playground/lineage.cypher)
+in [Relate Playground](https://relatedb.ai/playground/), or see the
+[screenshot](examples/playground/lineage.png). To generate the same Cypher,
+run this in the tagged checkout after installation:
+
+```sh
+relate run trace-lineage --database :memory: \
+  --input-format otlp-json --base tests/fixtures/v02/otel-base.json \
+  --head tests/fixtures/v02/otel-head.json \
+  --profile-pair tests/fixtures/v02/profile-pair.json --graph > lineage.cypher
+```
+
+Load the sample data if the welcome dialog appears. Paste `lineage.cypher` into the query
+editor, click **Run**, and open **Graph**. Select the comparison node to
+see the head-minus-base deltas and signals, or select an arm to see its
+totals. Use a fresh Playground session for each import: the exported
+query creates nodes in the browser's sandbox each time it runs.
+
+The [graph reference](skills/relate-trace-lineage/references/tools.md#visualize-a-comparison)
+describes case filtering, the graph properties, and what goes into the export.
 
 ## Develop the package
 

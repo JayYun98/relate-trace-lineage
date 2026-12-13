@@ -14,7 +14,7 @@ import sys
 
 PROTOCOL_VERSION = "2025-06-18"
 NAME = "trace-lineage"
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 ARMS = ("base", "head")
 MAX_INPUT_BYTES = 4 * 1024**2
 MAX_ROWS = 5000
@@ -24,6 +24,7 @@ INT64_MAX = 2**63 - 1
 MAX_REPORT_BYTES = 7 * 1024**2
 MAX_PLAN_DEPTH = 64
 MAX_PLAN_OPERATORS = 4096
+MAX_GRAPH_GROUPS = 100
 TIMINGS = ("duration_ns", "parse_ns", "plan_ns", "execute_ns")
 PLAN_CACHE = ("miss", "hit-raw-fastpath", "hit-template", "replan", "bypassed")
 EXTRA_TOTALS = (*TIMINGS, "failed_attempts", "plan_cache_misses")
@@ -458,6 +459,53 @@ def profile_diff(path, groups):
     return {**identity, "tree_diff": {"same_tree": same_tree, "operators": operators}}
 
 
+def cypher_literal(value):
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{key}: {cypher_literal(item)}" for key, item in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(map(cypher_literal, value)) + "]"
+    return json.dumps(value, ensure_ascii=True)
+
+
+def graph_metrics(metrics, suffix=""):
+    return {
+        key + suffix: str(value) if key in TIMINGS else value
+        for key in ("attempts", "db_reads", *EXTRA_TOTALS)
+        if (value := metrics.get(key)) is not None
+    }
+
+
+def graph_cypher(report, case):
+    groups = [group for group in report["groups"] if not case or group["case_id"] == case]
+    if not groups:
+        raise InvalidInput("no comparison groups match the graph selection")
+    if len(groups) > MAX_GRAPH_GROUPS:
+        raise InvalidInput(f"graph limit is {MAX_GRAPH_GROUPS} groups; use --graph-case or the JSON report")
+
+    profile = report.get("profile")
+    entries = []
+    for group in groups:
+        comparison = {key: group[key] for key in (*GROUP_KEY, "status", "shape_changed", "signals")}
+        comparison.update(name=group["query_shape"], **graph_metrics(group["deltas"] or {}, "_delta"))
+        if profile and all(profile[key] == group[key] for key in GROUP_KEY):
+            comparison["profile_tree_changed"] = not profile["tree_diff"]["same_tree"]
+        arms = [
+            {"name": arm, **graph_metrics(group[arm])}
+            for arm in ARMS if group[arm] is not None
+        ]
+        entries.append({"comparison": comparison, "arms": arms})
+
+    return (
+        "UNWIND [\n  " + ",\n  ".join(map(cypher_literal, entries)) + "\n] AS entry\n"
+        "CREATE (c:LineageComparison) SET c = entry.comparison\n"
+        "WITH c, entry.arms AS arms\n"
+        "UNWIND arms AS props\n"
+        "CREATE (a:LineageArm) SET a = props\n"
+        "CREATE (c)-[r:HAS_ARM]->(a)\n"
+        "RETURN c AS comparison, r AS arm_link, a AS arm;\n"
+    )
+
+
 def read_message():
     line = sys.stdin.readline()
     if not line:
@@ -500,7 +548,7 @@ class Client:
         return envelope
 
     def report(self, report):
-        text = json.dumps(report, separators=(",", ":"))
+        text = report if isinstance(report, str) else json.dumps(report, separators=(",", ":"))
         if len(json.dumps(text)) > MAX_REPORT_BYTES:
             raise InvalidInput("encoded report size limit is 7 MiB")
         result = self.request("tools/call", {
@@ -519,6 +567,8 @@ def walk(envelope):
     min_latency_ms = envelope.get("min-latency-ms", 5)
     profile_pair = envelope.get("profile-pair", "")
     normalize = envelope.get("normalize", False)
+    graph = envelope.get("graph", False)
+    graph_case = envelope.get("graph-case", "")
     if input_format not in ("jsonl", "otlp-json"):
         raise InvalidInput("--input-format must be jsonl or otlp-json")
     if type(report_version) is not int or report_version not in (1, 2):
@@ -529,6 +579,14 @@ def walk(envelope):
         raise InvalidInput("--profile-pair must be a file path")
     if type(normalize) is not bool:
         raise InvalidInput("--normalize must be boolean")
+    if type(graph) is not bool or not isinstance(graph_case, str):
+        raise InvalidInput("invalid --graph or --graph-case value")
+    if graph and (normalize or report_version != 2):
+        raise InvalidInput("--graph requires a comparison using report version 2")
+    if graph_case:
+        if not graph:
+            raise InvalidInput("--graph-case requires --graph")
+        identifier("case", graph_case)
     if any(not isinstance(envelope.get(arm, ""), str) for arm in ARMS):
         raise InvalidInput("--base and --head must be file paths")
     base, head = (envelope.get(arm, "") for arm in ARMS)
@@ -548,7 +606,7 @@ def walk(envelope):
     report = compare(validate_rows(sources, report_version), report_version, min_latency_ms * 10**6)
     if profile_pair:
         report["profile"] = profile_diff(profile_pair, report["groups"])
-    return report
+    return graph_cypher(report, graph_case) if graph else report
 
 
 def main():

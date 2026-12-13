@@ -1,6 +1,6 @@
 ---
 name: relate-trace-lineage
-description: Compare agent database traces before and after a change. Use when asked to investigate Relate query retries, latency regressions, plan-cache misses, or relate PROFILE changes using local trace exports.
+description: Compare or visualize agent database traces from local files. Use for Relate retries, latency regressions, plan-cache misses, and PROFILE changes.
 license: Apache-2.0
 ---
 
@@ -15,7 +15,7 @@ license: Apache-2.0
    access, install the pinned release if absent:
 
    ```sh
-   relate extension install trace-lineage --github JayYun98/relate-trace-lineage@v0.2.0
+   relate extension install trace-lineage --github JayYun98/relate-trace-lineage@v0.2.1
    ```
 
    If an older pin is installed, surface the pin change for review. Use an
@@ -27,6 +27,10 @@ license: Apache-2.0
    failure, latency, cache, and measured DB work changes separately. Call
    missing data unknown. Report PROFILE evidence as replay evidence and
    name any comparability gaps.
+
+**Visualization:** Follow [Visualize a comparison](references/tools.md#visualize-a-comparison)
+when the user asks to see the graph. Check `relate run trace-lineage --help`
+for `--graph` when using an older installation.
 
 Prefer local exports and stable labels. Use only authorized read queries
 on a disposable or read-only replay store when generating PROFILE files.

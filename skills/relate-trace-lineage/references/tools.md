@@ -17,9 +17,10 @@ Use the explicit input format when reading OTLP.
 | Compare with saved PROFILE evidence | Add `--profile-pair pair.json` |
 | Use the v0.1 JSONL report contract | Add `--report-version 1` |
 | Tune latency reporting | Add `--min-latency-ms N` (default 5; integer) |
+| Export a Playground graph (v0.2.1+) | Add `--graph`; optionally add `--graph-case CASE` |
 
-The compare command writes one JSON object to stdout. Redirect it to a
-file to keep it. Failures return a nonzero exit and no report. Inputs are
+The compare command writes one JSON object to stdout by default. Redirect it
+to a file to keep it. Failures return a nonzero exit and no report. Inputs are
 limited to 4 MiB per file and 5,000 selected attempts across the run.
 
 To save normalized records as JSONL:
@@ -90,6 +91,27 @@ signal. Concurrent spans can overlap. Treat elapsed run time, summed
 attempt time, and measured engine phase time as different measurements.
 Parent span IDs identify the parent of a span; their presence alone
 does not establish why the agent retried.
+
+## Visualize a comparison
+
+On v0.2.1 or later, add `--graph` to a version 2 comparison and redirect
+stdout to `lineage.cypher`.
+Use `--graph-case CASE` for one exact case label. The export accepts up
+to 100 selected groups; use the JSON report for larger selections.
+
+Paste the generated query into a disposable [Relate Playground](https://relatedb.ai/playground/)
+session, run it, and open **Graph**. Confirm each comparison has one
+node per observed arm; an absent arm has no node. The comparison node
+holds the signals and deltas. Inspect the connected arms for totals.
+Missing properties mean unknown, and nanoseconds are decimal strings
+to preserve precision. `profile_tree_changed`, when present, describes
+the separate PROFILE replay.
+
+The script includes case, tool call, and shape labels and aggregate
+metrics. It omits trace and span IDs, raw queries, parameters, and result
+rows. Use synthetic labels for demos and a local Playground checkout for
+private comparisons. The export itself does not write to a Relate store;
+the script creates nodes when run.
 
 ## Attach a PROFILE pair
 

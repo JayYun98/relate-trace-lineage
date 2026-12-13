@@ -10,7 +10,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
 V02 = FIXTURES / "v02"
-RELEASE = "JayYun98/relate-trace-lineage@v0.2.0"
+VERSION = json.loads((ROOT / "package" / "extension.json").read_text())["version"]
+RELEASE = f"JayYun98/relate-trace-lineage@v{VERSION}"
 
 
 def run_smoke(binary, github):
@@ -35,7 +36,7 @@ def run_smoke(binary, github):
         else:
             cli("extension", "check", ROOT / "package")
             print(cli("extension", "install", "trace-lineage", "--from", ROOT / "package").strip())
-        assert "trace-lineage 0.2.0" in cli("extension", "list")
+        assert f"trace-lineage {VERSION}" in cli("extension", "list")
 
         def trace(*flags, store=":memory:"):
             out = cli("run", "trace-lineage", "--database", store, *flags)
@@ -83,6 +84,52 @@ def run_smoke(binary, github):
         normalized_report = trace("--base", extracted[0], "--head", extracted[1])
         assert normalized_report["groups"] == report["groups"]
         print("sanitized export round-trips through the JSONL comparison")
+
+        cypher = cli("run", "trace-lineage", "--database", store, "--graph",
+                     "--input-format", "otlp-json", "--base", base, "--head", head,
+                     "--profile-pair", V02 / "profile-pair.json")
+        assert cypher.strip() == (ROOT / "examples" / "playground" / "lineage.cypher").read_text().strip()
+        assert all(s not in cypher for s in (
+            "SYNTHETIC_", group["base"]["trace_id"], group["head"]["trace_id"],
+            group["head"]["spans"][0]["span_id"],
+        ))
+        untouched = cli("query", "--database", store, "--mode", "jsonl",
+                        "MATCH (n) RETURN labels(n) AS labels")
+        assert [json.loads(line) for line in untouched.splitlines()] == [
+            {"labels": ["Sentinel"]},
+        ], untouched
+        graph_rows = [json.loads(line) for line in cli(
+            "query", "--database", ":memory:", "--mode", "jsonl", cypher,
+        ).splitlines()]
+        assert len(graph_rows) == 2
+        comparisons = {r["comparison"]["id"] for r in graph_rows}
+        assert len(comparisons) == 1
+        for r in graph_rows:
+            props = r["comparison"]["properties"]
+            assert set(props["signals"]) == set(group["signals"])
+            assert props["attempts_delta"] == 1
+            assert props["duration_ns_delta"] == "14000000"
+            assert props["profile_tree_changed"] is True
+            assert "db_reads_delta" not in props
+            assert r["arm_link"]["type"] == "HAS_ARM"
+            assert r["arm_link"]["start_node"] == r["comparison"]["id"]
+            assert r["arm_link"]["end_node"] == r["arm"]["id"]
+        arms = {r["arm"]["properties"]["name"]: r["arm"]["properties"] for r in graph_rows}
+        assert set(arms) == {"base", "head"}
+        assert arms["base"]["attempts"] == 1 and arms["head"]["attempts"] == 2
+        assert "db_reads" not in arms["base"] and "db_reads" not in arms["head"]
+        subset = cli("run", "trace-lineage", "--database", ":memory:", "--graph",
+                     "--graph-case", "case-base-only",
+                     "--base", FIXTURES / "synthetic-base.jsonl",
+                     "--head", FIXTURES / "synthetic-head.jsonl")
+        only, = [json.loads(line) for line in cli(
+            "query", "--database", ":memory:", "--mode", "jsonl", subset,
+        ).splitlines()]
+        assert only["comparison"]["properties"]["case_id"] == "case-base-only"
+        assert only["comparison"]["properties"]["status"] == "base_only"
+        assert "attempts_delta" not in only["comparison"]["properties"]
+        assert only["arm"]["properties"]["name"] == "base"
+        print("Cypher export renders the comparison and both arms; export leaves the store unchanged")
 
 
 if __name__ == "__main__":
