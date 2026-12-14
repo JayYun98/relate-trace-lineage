@@ -11,7 +11,97 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
 V02 = FIXTURES / "v02"
 VERSION = json.loads((ROOT / "package" / "extension.json").read_text())["version"]
-RELEASE = f"JayYun98/relate-trace-lineage@v{VERSION}"
+PUBLIC_VERSION = "0.2.1"
+RELEASE = f"JayYun98/relate-trace-lineage@v{PUBLIC_VERSION}"
+
+
+def smoke_doctor(trace, scratch, base, head):
+    """Exercise doctor through the installed extension with synthetic OTLP only."""
+    private_value = "DOCTOR_PRIVATE_SPAN_VALUE_IGNORE_ME"
+    invalid = scratch / "DOCTOR_PRIVATE_INPUT_NAME_IGNORE_ME.json"
+
+    def doctor(base_path, head_path, status, input_statuses, counts=None):
+        flags = ["--doctor", "--input-format", "otlp-json", "--base", base_path]
+        paths = [base_path]
+        if head_path is not None:
+            flags += ["--head", head_path]
+            paths.append(head_path)
+        report = trace(*flags)
+        encoded = json.dumps(report, ensure_ascii=False)
+        for forbidden in ("SYNTHETIC_QUERY_TEXT_IGNORE_ME",
+                          "SYNTHETIC_STATUS_DETAIL_IGNORE_ME",
+                          private_value, invalid.name, *map(str, paths)):
+            assert forbidden not in encoded, "doctor exposed source data in JSON"
+        assert type(report["schema_version"]) is int and report["schema_version"] == 1
+        assert report["mode"] == "doctor"
+        assert report["status"] == status, (status, report["status"])
+        inputs = report["inputs"]
+        assert {arm: info["status"] for arm, info in inputs.items()} == input_statuses
+        pairing = report["pairing"]
+        if counts is None:
+            assert pairing is None
+        else:
+            actual = tuple(pairing[key] for key in ("matched", "base_only", "head_only"))
+            assert all(type(count) is int for count in actual) and actual == counts
+        issues = report["issues"]
+        if status in ("invalid", "unpairable", "partial"):
+            assert issues and all(issue["next"] for issue in issues)
+            expected_arms = {arm for arm, state in input_statuses.items() if state != "valid"}
+            assert {issue["arm"] for issue in issues} == (expected_arms or {"pair"})
+        else:
+            assert not issues
+        return inputs
+
+    valid = {"base": "valid", "head": "valid"}
+    inputs = doctor(base, head, "ready", valid, (1, 0, 0))
+    assert inputs["base"]["attempts"] == 1
+    assert inputs["head"]["attempts"] == 2
+    assert inputs["head"]["measured"]["db_reads"] == 0
+    # The first head attempt has OTLP ERROR status; both statuses are evidence.
+    assert inputs["head"]["measured"]["status"] == 2
+    assert inputs["head"]["measured"]["duration_ns"] == 2
+
+    single = doctor(base, None, "single_input", {"base": "valid"})
+    assert single["base"]["attempts"] == 1
+
+    # Keep the real, unmarked parent span so this is valid OTLP with no attempts.
+    otlp = json.loads(head.read_text())
+    spans = otlp["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    first, second = spans[1:]
+
+    def write_variant(path):
+        path.write_text(json.dumps(otlp), encoding="utf-8")
+        return path
+
+    spans[:] = spans[:1]
+    unlabeled = write_variant(scratch / "doctor-unlabeled.json")
+    doctor(base, unlabeled, "unpairable", {"base": "valid", "head": "empty"})
+
+    def change_shape(span):
+        for attr in span["attributes"]:
+            if attr["key"] == "trace_lineage.query_shape":
+                attr["value"]["stringValue"] = "item.other"
+                return
+        raise AssertionError("OTLP fixture lacks a query shape")
+
+    spans.extend((first, second))
+    change_shape(second)
+    second["attributes"].append({"key": "trace_lineage.db_reads", "value": {"intValue": "0"}})
+    partial = write_variant(scratch / "doctor-partial.json")
+    inputs = doctor(base, partial, "partial", valid, (1, 0, 1))
+    assert inputs["head"]["measured"]["db_reads"] == 1
+
+    change_shape(first)
+    disjoint = write_variant(scratch / "doctor-disjoint.json")
+    doctor(base, disjoint, "unpairable", valid, (0, 1, 1))
+
+    first["spanId"] = private_value
+    doctor(base, write_variant(invalid), "invalid", {"base": "valid", "head": "invalid"})
+
+    invalid.write_text('{"source":"DOCTOR_PRIVATE_SPAN_VALUE_IGNORE_ME"', encoding="utf-8")
+    doctor(base, invalid, "invalid", {"base": "valid", "head": "invalid"})
+    doctor(base, base, "invalid", valid)
+    print("doctor distinguishes ready, partial, unpairable, and invalid trace inputs")
 
 
 def run_smoke(binary, github):
@@ -36,7 +126,7 @@ def run_smoke(binary, github):
         else:
             cli("extension", "check", ROOT / "package")
             print(cli("extension", "install", "trace-lineage", "--from", ROOT / "package").strip())
-        assert f"trace-lineage {VERSION}" in cli("extension", "list")
+        assert f"trace-lineage {PUBLIC_VERSION if github else VERSION}" in cli("extension", "list")
 
         def trace(*flags, store=":memory:"):
             out = cli("run", "trace-lineage", "--database", store, *flags)
@@ -72,6 +162,9 @@ def run_smoke(binary, github):
         rows = cli("query", "--database", store, "--mode", "jsonl", "MATCH (n) RETURN n.value AS value")
         assert [json.loads(line) for line in rows.splitlines()] == [{"value": 42}]
         print("OTLP compare and real PROFILE evidence match; existing store unchanged")
+
+        if not github:
+            smoke_doctor(trace, scratch, base, head)
 
         extracted = []
         for arm, path in (("base", base), ("head", head)):

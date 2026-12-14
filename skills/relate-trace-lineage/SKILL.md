@@ -20,7 +20,10 @@ license: Apache-2.0
 
    If an older pin is installed, surface the pin change for review. Use an
    isolated `XDG_CONFIG_HOME` if you need a temporary installation alongside it.
-3. Run the matching command in [Tools and how-to](references/tools.md#tool-list)
+3. If the installed extension supports `--doctor`, use it before a comparison.
+   Check its JSON status and follow [the input diagnostics](references/tools.md#diagnose-local-inputs).
+   If it is unavailable, use `--normalize` to check marked OTLP.
+   Run the matching command in [Tools and how-to](references/tools.md#tool-list)
    with `--database :memory:`. Confirm a version 2 JSON report for a normal
    comparison. For saved PROFILE evidence, use the paired-plan recipe.
 4. Report the case, tool call, and query shape for each change. Show retry,

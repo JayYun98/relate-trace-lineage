@@ -14,7 +14,7 @@ import sys
 
 PROTOCOL_VERSION = "2025-06-18"
 NAME = "trace-lineage"
-VERSION = "0.2.1"
+VERSION = "0.3.0-dev.1"
 ARMS = ("base", "head")
 MAX_INPUT_BYTES = 4 * 1024**2
 MAX_ROWS = 5000
@@ -50,6 +50,10 @@ GROUP_KEY = ("case_id", "tool_call", "query_shape")
 
 
 class InvalidInput(Exception):
+    pass
+
+
+class NoMarkedAttempts(InvalidInput):
     pass
 
 
@@ -218,7 +222,7 @@ def read_otlp(path):
                         found = True
                         yield row
     if not found:
-        raise InvalidInput("no OTLP spans with trace_lineage.role=db.attempt")
+        raise NoMarkedAttempts("no OTLP spans with trace_lineage.role=db.attempt")
 
 
 def validate_rows(sources, report_version):
@@ -274,6 +278,77 @@ def validate_rows(sources, report_version):
             spans.add(span)
             ordinals.add(ordinal)
             yield arm, row
+
+
+def inspect_sources(sources):
+    report = {"schema_version": 1, "mode": "doctor", "status": "single_input",
+              "inputs": {}, "pairing": None, "issues": []}
+    rows_by_arm, groups_by_arm = {}, {}
+    for arm, source in sources:
+        try:
+            rows = [row for _, row in validate_rows(((arm, source),), 2)]
+        except NoMarkedAttempts as error:
+            rows = []
+            report["issues"].append({
+                "arm": arm, "detail": str(error),
+                "next": "Export spans marked trace_lineage.role=db.attempt with stable labels.",
+            })
+        except InvalidInput as error:
+            report["inputs"][arm] = {"status": "invalid"}
+            report["issues"].append({
+                "arm": arm, "detail": str(error),
+                "next": "Correct the input or export it again using the specified format.",
+            })
+            continue
+        else:
+            if not rows:
+                report["issues"].append({
+                    "arm": arm, "detail": "no attempt records",
+                    "next": "Supply a nonempty export for this run.",
+                })
+        rows_by_arm[arm] = rows
+        groups = groups_by_arm[arm] = {
+            (row["case"], row["tool_call"], row["query_shape"]) for row in rows
+        }
+        report["inputs"][arm] = {
+            "status": "valid" if rows else "empty", "attempts": len(rows),
+            "groups": len(groups), "measured": {
+                field: sum(row.get(field) is not None for row in rows)
+                for field in (*TIMINGS, "db_reads", "status", "plan_cache")
+            },
+        }
+    if any(side["status"] == "invalid" for side in report["inputs"].values()):
+        report["status"] = "invalid"
+    elif any(not rows for rows in rows_by_arm.values()):
+        report["status"] = "unpairable"
+    elif len(rows_by_arm) == 2:
+        try:
+            for _ in validate_rows(rows_by_arm.items(), 2):
+                pass
+        except InvalidInput as error:
+            report["status"] = "invalid"
+            report["issues"].append({
+                "arm": "pair", "detail": str(error),
+                "next": "Use distinct runs for base and head and check the combined row limit.",
+            })
+            return report
+        base, head = (groups_by_arm[arm] for arm in ARMS)
+        matched = len(base & head)
+        report["pairing"] = {"matched": matched, "base_only": len(base - head),
+                             "head_only": len(head - base)}
+        if matched == 0:
+            report["status"] = "unpairable"
+        elif base != head:
+            report["status"] = "partial"
+        else:
+            report["status"] = "ready"
+        if base != head:
+            report["issues"].append({
+                "arm": "pair",
+                "detail": "some groups have no match" if matched else "no groups match",
+                "next": "Check workload identity and stable labels before interpreting the comparison.",
+            })
+    return report
 
 
 def add_total(side, field, value):
@@ -567,6 +642,7 @@ def walk(envelope):
     min_latency_ms = envelope.get("min-latency-ms", 5)
     profile_pair = envelope.get("profile-pair", "")
     normalize = envelope.get("normalize", False)
+    doctor = envelope.get("doctor", False)
     graph = envelope.get("graph", False)
     graph_case = envelope.get("graph-case", "")
     if input_format not in ("jsonl", "otlp-json"):
@@ -577,6 +653,8 @@ def walk(envelope):
         raise InvalidInput("--min-latency-ms must be a nonnegative integer")
     if not isinstance(profile_pair, str):
         raise InvalidInput("--profile-pair must be a file path")
+    if type(doctor) is not bool:
+        raise InvalidInput("--doctor must be boolean")
     if type(normalize) is not bool:
         raise InvalidInput("--normalize must be boolean")
     if type(graph) is not bool or not isinstance(graph_case, str):
@@ -590,6 +668,14 @@ def walk(envelope):
     if any(not isinstance(envelope.get(arm, ""), str) for arm in ARMS):
         raise InvalidInput("--base and --head must be file paths")
     base, head = (envelope.get(arm, "") for arm in ARMS)
+    read = read_jsonl if input_format == "jsonl" else read_otlp
+    if doctor:
+        if not base or normalize or graph or profile_pair or report_version != 2:
+            raise InvalidInput("--doctor requires --base and cannot be combined with "
+                               "--normalize, --graph, --profile-pair, or report version 1")
+        return inspect_sources(
+            (arm, read(path)) for arm, path in zip(ARMS, (base, head)) if path
+        )
     if normalize:
         if input_format != "otlp-json" or report_version != 2 or not base or head or profile_pair:
             raise InvalidInput("--normalize requires --input-format otlp-json, --base and report version 2"
@@ -601,7 +687,6 @@ def walk(envelope):
         raise InvalidInput("--report-version 1 requires JSONL without --profile-pair")
     if not base or not head:
         raise InvalidInput("supply both --base and --head input paths")
-    read = read_jsonl if input_format == "jsonl" else read_otlp
     sources = ((arm, read(path)) for arm, path in zip(ARMS, (base, head)))
     report = compare(validate_rows(sources, report_version), report_version, min_latency_ms * 10**6)
     if profile_pair:

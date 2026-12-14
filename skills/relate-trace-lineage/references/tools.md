@@ -11,6 +11,7 @@ Use the explicit input format when reading OTLP.
 
 | Task | Flags after `relate run trace-lineage --database :memory:` |
 | --- | --- |
+| Check input readiness (development build) | `--doctor --base run.jsonl`, or also add `--head` |
 | Compare normalized attempts | `--base before.jsonl --head after.jsonl` |
 | Compare OpenTelemetry exports | `--input-format otlp-json --base before.otlp.json --head after.otlp.json` |
 | Extract sanitized attempt records | `--normalize --input-format otlp-json --base run.otlp.json` |
@@ -30,6 +31,25 @@ relate run trace-lineage --database :memory: --normalize \
   --input-format otlp-json --base run.otlp.json > normalized.json
 jq -c '.rows[]' normalized.json > run.jsonl
 ```
+
+## Diagnose local inputs
+
+Check one export with `--doctor --base FILE`, or supply both `--base` and
+`--head` for a pairing check. Add `--input-format otlp-json` for OTLP.
+The diagnostic returns JSON even when it identifies a problem. Read
+`status`; a successful command exit only means the diagnostic ran.
+
+- `single_input`: this file has valid attempts; supply the other run to check pairing.
+- `ready`: every group matches by case, tool call, and query shape.
+- `partial`: at least one group matches. Check the counts for each unmatched side.
+- `unpairable`: a run has no attempts or no group matches.
+- `invalid`: an input or the pair violates the comparison format. See `issues` for the affected side and next action.
+
+`inputs.*.measured` counts how many attempts supply each optional metric.
+An explicit zero is a measurement. A missing measurement is unknown.
+A matching group is only a label match; confirm the workload stayed comparable.
+If `--doctor` is unavailable in the installed release, use `--normalize`
+for a single marked OTLP export.
 
 ## Capture a run
 
