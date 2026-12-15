@@ -20,6 +20,7 @@ Use the explicit input format when reading OTLP.
 | Use the v0.1 JSONL report contract | Add `--report-version 1` |
 | Inspect overlapping attempts (development build) | `--timeline --input-format otlp-json --base run.json`, optionally `--head other.json` |
 | Rank increases (development build) | Add `--rank-by db_reads` to a version 2 JSON comparison |
+| Combine files from one run (development build) | `--shards --base before.json --head after.json` |
 | Tune latency reporting | Add `--min-latency-ms N` (default 5; integer) |
 | Export a Playground graph (v0.2.1+) | Add `--graph`; optionally add `--graph-case CASE` |
 
@@ -239,6 +240,18 @@ If either timestamp is missing, the attempt appears last with null timing.
 For `partial` coverage, summaries describe only the fully timed subset.
 With no complete intervals, `coverage` is `unavailable` and `observed` is null.
 Use this mode separately from ranking, doctor, normalization, PROFILE, or graph export.
+
+## Combine split exports
+
+Create a manifest per run, for example `{"files":["part-1.jsonl","part-2.jsonl"]}`.
+With `--shards`, pass manifests in place of input paths. Select
+`--input-format otlp-json` for OTLP parts. Each manifest accepts 1–64
+relative files below its directory, totaling at most 4 MiB per run.
+The 5,000 selected attempts limit applies across runs before deduplication.
+
+The same trace and span IDs count once when their comparison metadata
+and OTLP timestamps agree. A conflict stops comparison. Distinct attempts
+still require distinct span IDs and ordinals. Use one run per manifest.
 
 ## Visualize a comparison
 

@@ -15,6 +15,7 @@
     {"kind": "boolean", "name": "normalize", "default": false},
     {"kind": "boolean", "name": "timeline", "default": false},
     {"kind": "boolean", "name": "doctor", "default": false},
+    {"kind": "boolean", "name": "shards", "default": false},
     {"kind": "boolean", "name": "graph", "default": false},
     {"kind": "string", "name": "graph-case", "default": ""}
   ],

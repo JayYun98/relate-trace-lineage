@@ -5,6 +5,7 @@
 # The stdio client adapts Relate's generated Python glue (e218cca7).
 """Compare sanitized query attempts as a Relate command extension."""
 
+from contextlib import contextmanager
 import io
 import json
 import os
@@ -117,8 +118,8 @@ def load_json(data):
         raise InvalidInput("expected valid UTF-8 JSON with unique object keys") from None
 
 
-def read_jsonl(path):
-    for line in io.BytesIO(read_file(path)):
+def read_jsonl(data):
+    for line in io.BytesIO(data):
         yield load_json(line)
 
 
@@ -248,6 +249,7 @@ def otlp_row(span, mapping):
         key: uint(span[key], UINT64_MAX, f"OTLP {key}", decimal_string=True)
         for key in ("startTimeUnixNano", "endTimeUnixNano") if key in span
     }
+    row["_times"] = times
     if len(times) == 2:
         duration = times["endTimeUnixNano"] - times["startTimeUnixNano"]
         if duration < 0:
@@ -264,9 +266,10 @@ def otlp_row(span, mapping):
     return row
 
 
-def read_otlp(path, mapping=DEFAULT_OTLP_MAP):
+def read_otlp(parts, mapping):
     found = False
-    for envelope in otlp_envelopes(read_file(path)):
+    envelopes = (item for part in parts for item in otlp_envelopes(part))
+    for envelope in envelopes:
         if not isinstance(envelope, dict):
             raise InvalidInput("expected an OTLP export object")
         for resource in otlp_objects(envelope, "resourceSpans", required=True):
@@ -288,7 +291,8 @@ def read_otlp(path, mapping=DEFAULT_OTLP_MAP):
         )
 
 
-def validate_rows(sources, report_version, *, timeline=False):
+def validate_rows(sources, report_version, *, timeline=False, shards=False):
+    seen = {}
     count, spans, ordinals = 0, set(), set()
     trace_roots, root_traces, slot_modes = {}, {}, {}
     for arm, events in sources:
@@ -343,6 +347,13 @@ def validate_rows(sources, report_version, *, timeline=False):
             span = trace_id, span_id
             ordinal = trace_id, row["tool_call"], row.get("call_slot"), attempt
             root = arm, row["case"]
+            if shards:
+                record = (arm, row, event.get("_times"))
+                if span in seen:
+                    if seen[span] != record:
+                        raise InvalidInput("conflicting records for the same span")
+                    continue
+                seen[span] = record
             if span in spans or ordinal in ordinals:
                 raise InvalidInput("duplicate span or attempt ordinal")
             if (trace_roots.setdefault(trace_id, root) != root
@@ -361,13 +372,13 @@ def same_group(left, right):
     return all(left.get(field) == right.get(field) for field in GROUP_KEY)
 
 
-def inspect_sources(sources):
+def inspect_sources(sources, *, shards=False):
     report = {"schema_version": 1, "mode": "doctor", "status": "single_input",
               "inputs": {}, "pairing": None, "issues": []}
     rows_by_arm, groups_by_arm = {}, {}
     for arm, source in sources:
         try:
-            rows = [row for _, row in validate_rows(((arm, source),), 2)]
+            rows = [row for _, row in validate_rows(((arm, source),), 2, shards=shards)]
         except NoSelectedAttempts as error:
             rows = []
             report["issues"].append({
@@ -645,13 +656,13 @@ def read_profile(data):
     return operators
 
 
-def profile_opener(directory, directory_fd):
+def relative_opener(directory, directory_fd, label):
     def open_profile(path, flags):
         if os.path.isabs(path) or ".." in path.split(os.sep):
-            raise InvalidInput("PROFILE paths must stay inside the pair directory")
+            raise InvalidInput(f"paths must stay inside the {label} directory")
         resolved = os.path.realpath(os.path.join(directory, path))
         if os.path.commonpath((directory, resolved)) != directory:
-            raise InvalidInput("PROFILE paths must stay inside the pair directory")
+            raise InvalidInput(f"paths must stay inside the {label} directory")
         parts = os.path.relpath(resolved, directory).split(os.sep)
         fd = os.dup(directory_fd)
         try:
@@ -664,6 +675,41 @@ def profile_opener(directory, directory_fd):
             os.close(fd)
 
     return open_profile
+
+
+@contextmanager
+def manifest_files(path, label):
+    directory = os.path.realpath(os.path.dirname(path) or ".")
+    try:
+        fd = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        raise InvalidInput(f"could not open {label} directory") from None
+    try:
+        yield relative_opener(directory, fd, label)
+    finally:
+        os.close(fd)
+
+
+def input_parts(path, shards):
+    if not shards:
+        yield read_file(path)
+        return
+    spec = load_json(read_file(path))
+    if not isinstance(spec, dict) or set(spec) != {"files"}:
+        raise InvalidInput("expected a shard manifest with files")
+    files = spec["files"]
+    if not isinstance(files, list) or not 1 <= len(files) <= 64:
+        raise InvalidInput("expected 1 to 64 shard paths")
+    size = 0
+    with manifest_files(path, "shard") as opener:
+        for name in files:
+            if not isinstance(name, str) or not name:
+                raise InvalidInput("invalid shard path")
+            part = read_file(name, opener)
+            size += len(part)
+            if size > MAX_INPUT_BYTES:
+                raise InvalidInput("combined shard size exceeds 4 MiB")
+            yield part
 
 
 def profile_diff(path, groups):
@@ -679,16 +725,8 @@ def profile_diff(path, groups):
         raise InvalidInput("PROFILE pair must select a paired group (including call_slot if used)")
     if any(not isinstance(pair.get(arm), str) or not pair[arm] for arm in ARMS):
         raise InvalidInput("expected base and head PROFILE paths")
-    directory = os.path.realpath(os.path.dirname(path) or ".")
-    try:
-        directory_fd = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
-    except OSError:
-        raise InvalidInput("could not open PROFILE pair directory") from None
-    try:
-        opener = profile_opener(directory, directory_fd)
+    with manifest_files(path, "pair") as opener:
         base, head = (read_profile(read_file(pair[arm], opener)) for arm in ARMS)
-    finally:
-        os.close(directory_fd)
     operators = [
         {"path": path, "base": base.get(path), "head": head.get(path)}
         for path in sorted(base.keys() | head.keys())
@@ -814,6 +852,9 @@ def walk(envelope):
     profile_pair = envelope.get("profile-pair", "")
     normalize = envelope.get("normalize", False)
     timeline = envelope.get("timeline", False)
+    shards = envelope.get("shards", False)
+    if type(shards) is not bool or (shards and report_version != 2):
+        raise InvalidInput("--shards requires version 2 inputs")
     doctor = envelope.get("doctor", False)
     graph = envelope.get("graph", False)
     graph_case = envelope.get("graph-case", "")
@@ -850,8 +891,21 @@ def walk(envelope):
     base, head = (envelope.get(arm, "") for arm in ARMS)
     mapping = read_otlp_map(otlp_map) if otlp_map else DEFAULT_OTLP_MAP
 
+    selected = 0
+
     def read(path):
-        return read_jsonl(path) if input_format == "jsonl" else read_otlp(path, mapping)
+        nonlocal selected
+        parts = input_parts(path, shards)
+        if input_format == "jsonl":
+            events = (row for data in parts for row in read_jsonl(data))
+        else:
+            events = read_otlp(parts, mapping)
+        for row in events:
+            if shards:
+                selected += 1
+                if selected > MAX_ROWS:
+                    raise InvalidInput("shard row limit is 5000 before deduplication")
+            yield row
 
     if timeline:
         if (input_format != "otlp-json" or report_version != 2 or not base
@@ -859,27 +913,28 @@ def walk(envelope):
             raise InvalidInput("--timeline requires --input-format otlp-json and --base, "
                                "optionally --head and --otlp-map, without other output modes")
         sources = ((arm, read(path)) for arm, path in zip(ARMS, (base, head)) if path)
-        return attempt_timeline(validate_rows(sources, report_version, timeline=True))
+        return attempt_timeline(validate_rows(sources, report_version, timeline=True, shards=shards))
     if doctor:
         if not base or normalize or graph or profile_pair or report_version != 2:
             raise InvalidInput("--doctor requires --base and cannot be combined with "
                                "--normalize, --graph, --profile-pair, or report version 1")
         return inspect_sources(
-            (arm, read(path)) for arm, path in zip(ARMS, (base, head)) if path
+            ((arm, read(path)) for arm, path in zip(ARMS, (base, head)) if path), shards=shards
         )
     if normalize:
         if input_format != "otlp-json" or report_version != 2 or not base or head or profile_pair:
             raise InvalidInput("--normalize requires --input-format otlp-json, --base and report version 2"
                                " without --head or --profile-pair")
         return {"schema_version": 2, "rows": [
-            row for _, row in validate_rows((("base", read(base)),), report_version)
+            row for _, row in validate_rows((("base", read(base)),), report_version, shards=shards)
         ]}
     if report_version == 1 and (input_format != "jsonl" or profile_pair):
         raise InvalidInput("--report-version 1 requires JSONL without --profile-pair")
     if not base or not head:
         raise InvalidInput("supply both --base and --head input paths")
     sources = ((arm, read(path)) for arm, path in zip(ARMS, (base, head)))
-    report = compare(validate_rows(sources, report_version), report_version, min_latency_ms * 10**6)
+    report = compare(validate_rows(sources, report_version, shards=shards),
+                     report_version, min_latency_ms * 10**6)
     if rank_by:
         report["ranking"] = rank_increases(report["groups"], rank_by)
     if profile_pair:

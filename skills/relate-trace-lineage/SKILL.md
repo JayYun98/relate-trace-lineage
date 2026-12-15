@@ -41,6 +41,8 @@ license: Apache-2.0
    missing data unknown. Report PROFILE evidence as replay evidence and
    name any comparability gaps.
 
+**Split files:** [Combine exports](references/tools.md#combine-split-exports) only when they belong to the same run.
+
 **Visualization:** Follow [Visualize a comparison](references/tools.md#visualize-a-comparison)
 when the user asks to see the graph. Check `relate run trace-lineage --help`
 for `--graph` when using an older installation.

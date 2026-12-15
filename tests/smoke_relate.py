@@ -11,6 +11,7 @@ from smoke_call_slots import smoke_call_slots
 from smoke_otlp_map import smoke_otlp_map
 from smoke_ranking import smoke_ranking
 from smoke_timeline import smoke_timeline
+from smoke_shards import smoke_shards
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -174,6 +175,7 @@ def run_smoke(binary, github):
             smoke_otlp_map(trace, scratch)
             smoke_ranking(trace, FIXTURES)
             smoke_timeline(trace, scratch, base, head)
+            smoke_shards(trace, scratch, FIXTURES)
 
         extracted = []
         for arm, path in (("base", base), ("head", head)):

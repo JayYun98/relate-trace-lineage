@@ -53,6 +53,7 @@ after creating an index; they do not add DB read counts to the traces.
 | Convert marked OTLP spans into sanitized attempt records | `relate run trace-lineage --normalize --input-format otlp-json --base ...` |
 | Attach two saved PROFILE plans to a paired query | Add `--profile-pair pair.json` to a comparison |
 | Keep the v0.1 JSON report schema | Add `--report-version 1` when comparing JSONL |
+| [Combine files from one run](skills/relate-trace-lineage/references/tools.md#combine-split-exports) (development build) | `--shards --base before.json --head after.json` |
 | Explore a comparison in Relate Playground | Add `--graph` and save the Cypher output |
 
 The [tool reference and how-to](skills/relate-trace-lineage/references/tools.md)
