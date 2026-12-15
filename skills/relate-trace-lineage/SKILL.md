@@ -47,6 +47,8 @@ license: Apache-2.0
 
 **CI:** [Check regression limits](references/tools.md#check-regression-limits) and distinguish missing evidence from a passing check.
 
+**Several slow calls:** [Attach multiple PROFILE pairs](references/tools.md#attach-several-replay-plans) by exact labels and slot, then inspect each replay independently.
+
 **Visualization:** Follow [Visualize a comparison](references/tools.md#visualize-a-comparison)
 when the user asks to see the graph. Check `relate run trace-lineage --help`
 for `--graph` when using an older installation.

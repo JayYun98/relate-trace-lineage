@@ -160,4 +160,15 @@ def smoke_call_slots(cli, trace, scratch):
             assert "profile_tree_changed" not in props
         assert arm["attempts"] == (2 if (slot, arm["name"]) == ("beta", "head") else 1)
     assert seen == {(slot, arm) for slot in ("alpha", "beta") for arm in ("base", "head")}
+    multi = json_file("slot-plans", {"pairs": [
+        {**pair, "call_slot": "beta"},
+        {**pair, "call_slot": "alpha", "head": base_plan.name},
+    ]})
+    cypher = cli("run", "trace-lineage", "--database", store, "--graph",
+                 *args, "--profile-pair", multi)
+    output = cli("query", "--database", store, "--mode", "jsonl", cypher)
+    props = [json.loads(line)["comparison"]["properties"] for line in output.splitlines()]
+    assert {(p["call_slot"], p["profile_tree_changed"]) for p in props} == {
+        ("alpha", False), ("beta", True),
+    }
     print("call slots isolate repeated lookups, retries, and the selected PROFILE branch")

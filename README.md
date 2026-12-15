@@ -56,6 +56,7 @@ after creating an index; they do not add DB read counts to the traces.
 | [Combine files from one run](skills/relate-trace-lineage/references/tools.md#combine-split-exports) (development build) | `--shards --base before.json --head after.json` |
 | [Check repeatability](skills/relate-trace-lineage/references/tools.md#compare-repeated-runs) (development build) | `--runs pairs.json` |
 | [Apply CI limits](skills/relate-trace-lineage/references/tools.md#check-regression-limits) (development build) | `--policy limits.json` |
+| [Compare multiple PROFILE replays](skills/relate-trace-lineage/references/tools.md#attach-several-replay-plans) (development build) | `--profile-pair plans.json` |
 | Explore a comparison in Relate Playground | Add `--graph` and save the Cypher output |
 
 The [tool reference and how-to](skills/relate-trace-lineage/references/tools.md)

@@ -821,8 +821,31 @@ def evaluate_policy(report, limits):
     return {"verdict": verdict, "max_delta": limits, "evaluations": evaluations}
 
 
-def profile_diff(path, groups):
-    pair = load_json(read_file(path))
+def attach_profiles(report, path):
+    spec = load_json(read_file(path))
+    with manifest_files(path, "pair") as opener:
+        if not isinstance(spec, dict) or "pairs" not in spec:
+            report["profile"] = profile_diff(spec, report["groups"], opener)
+            return
+        pairs = spec["pairs"]
+        if set(spec) != {"pairs"} or not isinstance(pairs, list) or not 2 <= len(pairs) <= 32:
+            raise InvalidInput("expected a list of 2 to 32 PROFILE pairs")
+        profiles = []
+        for index, pair in enumerate(pairs):
+            try:
+                if not isinstance(pair, dict) or set(pair) - {
+                        "case", "tool_call", "call_slot", "query_shape", "base", "head"}:
+                    raise InvalidInput("unexpected PROFILE pair fields")
+                profile = profile_diff(pair, report["groups"], opener)
+                if any(same_group(profile, other) for other in profiles):
+                    raise InvalidInput("duplicate PROFILE group")
+                profiles.append(profile)
+            except InvalidInput as error:
+                raise InvalidInput(f"pairs[{index}]: {error}") from None
+        report["profiles"] = profiles
+
+
+def profile_diff(pair, groups, opener):
     if not isinstance(pair, dict):
         raise InvalidInput("expected a PROFILE pair object")
     fields = ("case", "tool_call", "query_shape")
@@ -834,8 +857,7 @@ def profile_diff(path, groups):
         raise InvalidInput("PROFILE pair must select a paired group (including call_slot if used)")
     if any(not isinstance(pair.get(arm), str) or not pair[arm] for arm in ARMS):
         raise InvalidInput("expected base and head PROFILE paths")
-    with manifest_files(path, "pair") as opener:
-        base, head = (read_profile(read_file(pair[arm], opener)) for arm in ARMS)
+    base, head = (read_profile(read_file(pair[arm], opener)) for arm in ARMS)
     operators = [
         {"path": path, "base": base.get(path), "head": head.get(path)}
         for path in sorted(base.keys() | head.keys())
@@ -869,7 +891,7 @@ def graph_cypher(report, case):
     if len(groups) > MAX_GRAPH_GROUPS:
         raise InvalidInput(f"graph limit is {MAX_GRAPH_GROUPS} groups; use --graph-case or the JSON report")
 
-    profile = report.get("profile")
+    profiles = [report["profile"]] if "profile" in report else report.get("profiles", [])
     entries = []
     for group in groups:
         comparison = {key: group[key] for key in (*GROUP_KEY, "status", "shape_changed", "signals")
@@ -878,7 +900,8 @@ def graph_cypher(report, case):
         if "call_slot" in group:
             name = f"{name} [{group['call_slot']}]"
         comparison.update(name=name, **graph_metrics(group["deltas"] or {}, "_delta"))
-        if profile and same_group(profile, group):
+        profile = next((p for p in profiles if same_group(p, group)), None)
+        if profile:
             comparison["profile_tree_changed"] = not profile["tree_diff"]["same_tree"]
         arms = [
             {"name": arm, **graph_metrics(group[arm])}
@@ -1065,7 +1088,7 @@ def walk(envelope):
     if rank_by:
         report["ranking"] = rank_increases(report["groups"], rank_by)
     if profile_pair:
-        report["profile"] = profile_diff(profile_pair, report["groups"])
+        attach_profiles(report, profile_pair)
     return graph_cypher(report, graph_case) if graph else report
 
 
