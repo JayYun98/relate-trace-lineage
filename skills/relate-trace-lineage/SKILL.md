@@ -1,6 +1,6 @@
 ---
 name: relate-trace-lineage
-description: Compare or visualize agent database traces from local files. Use for Relate retries, latency regressions, plan-cache misses, and PROFILE changes.
+description: Compare or visualize agent database traces from local files. Use for DB retries, latency, reads, PostgreSQL, SQLite and Relate plan changes, or agent cost and quality regressions.
 license: Apache-2.0
 ---
 
@@ -13,8 +13,9 @@ license: Apache-2.0
    their format: sanitized attempt JSONL or OTLP JSON with database attempt
    spans. For existing OTLP attributes, see
    [explicit mappings](references/tools.md#map-existing-otlp-exports).
-   If the files are missing, use the capture recipe in
-   [Tools and how-to](references/tools.md#capture-a-run).
+   If no traces exist, [wrap Python calls without a collector](references/tools.md#capture-without-a-collector)
+   or use the [OTLP recipe](references/tools.md#capture-a-run).
+   Companion scripts and the offline viewer require the matching checkout or tools archive.
 2. Check `relate run trace-lineage --help` for the requested flags.
    If a development command is missing, use the matching checkout's local
    package in an isolated config or explain which version is needed.
@@ -44,6 +45,19 @@ license: Apache-2.0
    missing data unknown. Report PROFILE evidence as replay evidence and
    name any comparability gaps.
 
+**Investigation:** With the development build, add [`--diagnose`](references/tools.md#investigate-a-call).
+Cite the attempt status and measurements before suggesting a change. Distinguish
+a [PostgreSQL or SQLite plan](references/tools.md#compare-postgresql-or-sqlite-plans)
+from live trace evidence. Verify answers separately.
+
+**Model tradeoffs:** If recorded, [join case outcomes](references/tools.md#compare-case-outcomes)
+by case and trace ID. Report paired coverage, cost units and the evaluator.
+Do not infer token prices or count one case per tool call.
+
+**Large files:** Use [the large JSONL ranker](references/tools.md#rank-large-files)
+for normalized exports over the regular limits. Report the omitted groups.
+A top selection cannot establish that the full run passed.
+
 **Split files:** [Combine exports](references/tools.md#combine-split-exports) only when they belong to the same run.
 
 **Repeatability:** [Compare independent pairs](references/tools.md#compare-repeated-runs) and report measurement coverage with the increase frequency.
@@ -54,7 +68,8 @@ license: Apache-2.0
 
 **History:** [Locate the first observed failure and recovery](references/tools.md#locate-a-regression) in manifest order. Report gaps and distinguish the latest observation from the last measurement.
 
-**Visualization:** Follow [Visualize a comparison](references/tools.md#visualize-a-comparison)
+**Visualization:** [Open the local viewer](references/tools.md#open-a-report-offline)
+to explore a comparison without uploading it. Follow [Visualize a comparison](references/tools.md#visualize-a-comparison)
 when the user asks to see the graph. Check `relate run trace-lineage --help`
 for `--graph` when using an older installation.
 

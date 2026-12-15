@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Trace Lineage · Compare runs</title>
+<style>
+* {box-sizing: border-box}
+:root {
+  --ink: #18282b; --sub: #516466; --line: #dae2e1; --wash: #f4f7f6;
+  --accent: #006b61; --sel: #e1f2ee; --up: #aa391b; --down: #126951;
+  --mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  color: var(--ink); background: white; font: 15px/1.45 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+body, p, h1, h2, h3, ul, ol {margin: 0}
+button, select, input {font: inherit; color: inherit; background: white; border: 1px solid #bac9c8;
+  border-radius: 7px; padding: 8px 12px; min-height: 40px; min-width: 0}
+button, select {cursor: pointer}
+button:hover, select:hover {background: var(--wash)}
+:focus-visible {outline: 3px solid var(--accent); outline-offset: 2px}
+button:active {background: var(--sel)}
+input::placeholder {color: var(--sub)}
+header, .brand, .row, .tabs, .scale, .bars {display: flex; align-items: center; gap: 12px}
+header {padding: 16px 32px; border-bottom: 1px solid var(--line); flex-wrap: wrap}
+.brand {font-size: 19px; font-weight: 600; letter-spacing: -.03em; gap: 8px}
+svg {color: var(--accent)}
+#source, #scope, footer, .muted, #count, .small {font-size: 13px; color: var(--sub)}
+#source {margin-right: auto; padding-left: 12px; border-left: 1px solid var(--line)}
+#open {color: white; background: var(--accent); font-weight: 500; border-color: transparent; padding-inline: 16px}
+#open:hover {background: #00574f}
+#open:focus-visible {outline-offset: 3px}
+#error {color: #8b2712; background: #fff0ea; padding: 12px 32px}
+.shell {max-width: 1560px; margin: auto; display: grid; grid-template-columns: minmax(300px, 26%) 1fr; min-height: calc(100vh - 124px)}
+aside {background: var(--wash); border-right: 1px solid var(--line); font-size: 14px; min-width: 0}
+.toolbar {display: grid; gap: 12px; padding: 24px 20px 16px}
+.row {justify-content: space-between; gap: 8px}
+h1, h3 {font-size: 17px; font-weight: 600; letter-spacing: -.015em}
+select {flex: 1; padding-inline: 8px}
+nav {border-top: 1px solid var(--line); max-height: max(280px, calc(100vh - 330px)); overflow-y: auto}
+nav button {border: 0; border-bottom: 1px solid var(--line); text-align: left; background: transparent;
+  padding: 16px 20px; border-radius: 0; width: 100%; display: grid; gap: 4px; overflow-wrap: anywhere}
+nav button:hover {background: #e8efed}
+nav button[aria-current=true] {background: var(--sel); box-shadow: inset 4px 0 var(--accent)}
+nav button:focus-visible {outline-offset: -3px}
+nav .row :first-child {font-weight: 600}
+nav .row :last-child {font: 13px var(--mono); white-space: nowrap; color: var(--sub)}
+nav .small {text-overflow: ellipsis; white-space: nowrap; overflow: hidden; display: block}
+#more, .empty {margin: 20px}
+main {min-width: 0; padding: 24px clamp(24px, 4vw, 64px) 44px}
+#scope {margin-bottom: 24px}
+#detail {overflow-wrap: anywhere}
+h2 {font-weight: 550; font-size: 30px; line-height: 1.2; letter-spacing: -.035em; margin-top: 4px}
+.context {color: var(--accent); font: 14px/1.5 var(--mono)}
+.plot {margin-top: 28px; border: 1px solid var(--line); border-radius: 12px; padding: 18px 24px 20px}
+.plot select {flex: none; border: 0; font-weight: 550; margin-left: -12px; font-size: 17px; max-width: 65%}
+.change {font: 500 20px var(--mono)}
+.up {color: var(--up) !important}
+.down {color: var(--down) !important}
+.bars {margin-block: 12px; font-size: 14px}
+.bars b {width: 80px; font-weight: 450}
+.bars .track {flex: 1; height: 20px; background: var(--wash)}
+.bar {display: flex; overflow: hidden; height: 100%; background: #849a9a; border-radius: 0 3px 3px 0}
+.head .bar {background: var(--accent)}
+.bar span + span {border-left: 2px solid white}
+.bar .failed {background: var(--up)}
+.sequence {font: 13px/1.5 var(--mono)}
+.sequence + p {margin-top: 6px}
+.bars code {min-width: 96px; text-align: right}
+code {font: 13px/1.5 var(--mono)}
+.plot p {margin-top: 16px}
+.tabs {margin: 24px 0 12px; gap: 24px; border-bottom: 1px solid var(--line); flex-wrap: wrap; row-gap: 0}
+.tabs button {border: 0; border-radius: 0; background: none; color: var(--sub); font-weight: 500;
+  padding: 12px 0; border-bottom: 2px solid transparent}
+.tabs button:hover, .tabs [aria-pressed=true] {color: var(--accent); border-color: var(--accent)}
+table {border-collapse: collapse; width: 100%; table-layout: fixed; font-size: 14px}
+th, td {padding: 10px 8px; text-align: right; border-bottom: 1px solid var(--line)}
+th:first-child, td:first-child {padding-left: 0; width: 34%; text-align: left}
+th:last-child, td:last-child {padding-right: 0}
+th {color: var(--sub); font-weight: 500; font-size: 13px}
+td:not(:first-child) {font: 13px/1.5 var(--mono)}
+.plan th:first-child, .plan td:first-child {width: 17%}
+.plan td {vertical-align: top}
+.plan .small {font: 12px/1.7 var(--mono)}
+.note {margin: 12px 0; max-width: 70ch; font-size: 14px; color: var(--sub)}
+.checks {margin-top: 28px}
+ol {padding: 0 0 0 20px; max-width: 74ch}
+li {padding: 8px 0 0 4px; font-size: 14px}
+li::marker {color: var(--accent); font-family: var(--mono)}
+footer {border-top: 1px solid var(--line); padding: 14px 32px}
+@media (max-width: 840px) {
+  .shell {display: block}
+  aside {border: 0; border-bottom: 1px solid var(--line)}
+  header, .toolbar, footer {padding: 16px 20px}
+  nav {max-height: 152px}
+  nav button {padding-block: 10px}
+  .toolbar {grid-template-columns: 1fr 1fr}
+  .toolbar > :first-child {grid-column: 1 / -1}
+  main {padding: 20px}
+  #scope {margin-bottom: 16px}
+}
+@media (max-width: 560px) {
+  .brand {font-size: 17px; margin-right: auto}
+  header {gap: 8px; padding: 12px 16px}
+  #source {order: 3; border: 0; padding: 0; width: 100%}
+  .toolbar {display: flex; flex-direction: column; padding: 12px 16px; gap: 8px}
+  header button {font-size: 13px; padding-inline: 6px}
+  #sample {order: 4; margin-top: -36px; margin-left: auto; min-height: 30px; padding-block: 2px}
+  nav {max-height: 128px}
+  nav button {padding: 8px 16px}
+  main {padding: 16px}
+  h2 {font-size: 24px}
+  .change {font-size: 16px}
+  .plot {margin-top: 16px; padding: 8px 12px 12px}
+  .plot select {font-size: 15px}
+  .bars {gap: 8px; font-size: 12px}
+  .bars b, .bars code {width: 68px; min-width: 0; font-size: 12px}
+  .tabs {font-size: 14px; gap: 0 16px; margin-top: 12px}
+  table, th, td:not(:first-child) {font-size: 12px}
+  th, td {padding: 8px 3px}
+  th:first-child, td:first-child {width: 28%}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="26" height="26" aria-hidden="true" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2">
+      <path d="M4 6h6c5 0 2 14 9 14h3M4 20h5c5 0 2-14 9-14h4"/>
+      <circle cx="4" cy="6" r="2" fill="currentColor"/><circle cx="22" cy="20" r="2" fill="currentColor"/>
+    </svg>
+    Trace Lineage
+  </div>
+  <span id="source"></span>
+  <button id="sample" hidden>Show example</button>
+  <button id="open">Open report</button>
+  <input hidden type="file" id="file" accept=".json,application/json">
+</header>
+<div role="alert" id="error" hidden></div>
+<div class="shell">
+  <aside aria-label="Database calls">
+    <div class="toolbar">
+      <div class="row"><h1>Calls</h1><span id="count" role="status"></span></div>
+      <input type="search" id="find" aria-label="Find a case, tool, slot or query shape" placeholder="Find a case or tool">
+      <div class="row">
+        <select id="filter" aria-label="Filter calls">
+          <option value="all">All calls</option><option value="signals">With signals</option>
+          <option value="unmatched">Unmatched</option>
+        </select>
+        <select id="sort" aria-label="Order calls">
+          <option value="priority">Priority</option><option value="duration_ns">Time change</option>
+          <option value="db_reads">Read change</option><option value="attempts">Attempts</option>
+        </select>
+      </div>
+    </div>
+    <nav id="list" aria-label="Call comparisons"></nav>
+    <button id="more" hidden>Show more</button>
+  </aside>
+  <main>
+    <p id="scope"></p>
+    <section id="detail" aria-label="Selected call"></section>
+  </main>
+</div>
+<footer>Files stay in this browser. Open a version 2 comparison JSON file up to 7 MiB.</footer>
+<script type="application/json" id="example">
+{"schema_version":2,"missing_cases":{"base":["case-head-only"],"head":["case-base-only"]},"groups":[{"case_id":"case-a","tool_call":"lookup","query_shape":"item.lookup","status":"paired","shape_changed":false,"base":{"trace_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","attempts":1,"db_reads":null,"duration_ns":8000000,"parse_ns":500000,"plan_ns":500000,"execute_ns":6000000,"failed_attempts":0,"plan_cache_misses":0,"spans":[{"attempt":1,"span_id":"0000000000000001","parent_span_id":"1000000000000000"}]},"head":{"trace_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","attempts":2,"db_reads":null,"duration_ns":22000000,"parse_ns":1000000,"plan_ns":1000000,"execute_ns":17000000,"failed_attempts":1,"plan_cache_misses":1,"spans":[{"attempt":1,"span_id":"000000000000000a","parent_span_id":"2000000000000000"},{"attempt":2,"span_id":"000000000000000b","parent_span_id":"2000000000000000"}]},"attempt_delta":1,"db_reads_delta":null,"regression":false,"deltas":{"attempts":1,"db_reads":null,"duration_ns":14000000,"parse_ns":500000,"plan_ns":500000,"execute_ns":11000000,"failed_attempts":1,"plan_cache_misses":1},"signals":["attempts_up","failures_up","duration_up","plan_cache_misses_up"]},{"case_id":"case-b","tool_call":"lookup","query_shape":"entity.lookup","status":"paired","shape_changed":false,"base":{"trace_id":"cccccccccccccccccccccccccccccccc","attempts":1,"db_reads":12,"duration_ns":null,"parse_ns":null,"plan_ns":null,"execute_ns":null,"failed_attempts":null,"plan_cache_misses":null,"spans":[{"attempt":1,"span_id":"eeeeeeeeeeeeeeee","parent_span_id":null}]},"head":{"trace_id":"dddddddddddddddddddddddddddddddd","attempts":1,"db_reads":21,"duration_ns":null,"parse_ns":null,"plan_ns":null,"execute_ns":null,"failed_attempts":null,"plan_cache_misses":null,"spans":[{"attempt":1,"span_id":"ffffffffffffffff","parent_span_id":null}]},"attempt_delta":0,"db_reads_delta":9,"regression":false,"deltas":{"attempts":0,"db_reads":9,"duration_ns":null,"parse_ns":null,"plan_ns":null,"execute_ns":null,"failed_attempts":null,"plan_cache_misses":null},"signals":["db_reads_up"]},{"case_id":"case-base-only","tool_call":"lookup","query_shape":"entity.lookup","status":"base_only","shape_changed":false,"base":{"trace_id":"00000000000000000000000000000005","attempts":1,"db_reads":null,"duration_ns":null,"parse_ns":null,"plan_ns":null,"execute_ns":null,"failed_attempts":null,"plan_cache_misses":null,"spans":[{"attempt":1,"span_id":"0000000000000006","parent_span_id":null}]},"head":null,"attempt_delta":null,"db_reads_delta":null,"regression":false,"deltas":null,"signals":[]},{"case_id":"case-head-only","tool_call":"lookup","query_shape":"entity.lookup","status":"head_only","shape_changed":false,"base":null,"head":{"trace_id":"00000000000000000000000000000006","attempts":1,"db_reads":5,"duration_ns":null,"parse_ns":null,"plan_ns":null,"execute_ns":null,"failed_attempts":null,"plan_cache_misses":null,"spans":[{"attempt":1,"span_id":"0000000000000007","parent_span_id":null}]},"attempt_delta":null,"db_reads_delta":null,"regression":false,"deltas":null,"signals":[]},{"case_id":"case-incomplete","tool_call":"lookup","query_shape":"entity.lookup","status":"paired","shape_changed":false,"base":{"trace_id":"00000000000000000000000000000001","attempts":1,"db_reads":0,"duration_ns":null,"parse_ns":null,"plan_ns":null,"execute_ns":null,"failed_attempts":null,"plan_cache_misses":null,"spans":[{"attempt":1,"span_id":"0000000000000001","parent_span_id":null}]},"head":{"trace_id":"00000000000000000000000000000002","attempts":2,"db_reads":null,"duration_ns":null,"parse_ns":null,"plan_ns":null,"execute_ns":null,"failed_attempts":null,"plan_cache_misses":null,"spans":[{"attempt":1,"span_id":"0000000000000002","parent_span_id":null},{"attempt":2,"span_id":"0000000000000003","parent_span_id":null}]},"attempt_delta":1,"db_reads_delta":null,"regression":false,"deltas":{"attempts":1,"db_reads":null,"duration_ns":null,"parse_ns":null,"plan_ns":null,"execute_ns":null,"failed_attempts":null,"plan_cache_misses":null},"signals":["attempts_up"]},{"case_id":"case-shape","tool_call":"lookup","query_shape":"entity.lookup","status":"base_only","shape_changed":true,"base":{"trace_id":"00000000000000000000000000000003","attempts":1,"db_reads":10,"duration_ns":null,"parse_ns":null,"plan_ns":null,"execute_ns":null,"failed_attempts":null,"plan_cache_misses":null,"spans":[{"attempt":1,"span_id":"0000000000000004","parent_span_id":null}]},"head":null,"attempt_delta":null,"db_reads_delta":null,"regression":false,"deltas":null,"signals":[]},{"case_id":"case-shape","tool_call":"lookup","query_shape":"entity.lookup.v2","status":"head_only","shape_changed":true,"base":null,"head":{"trace_id":"00000000000000000000000000000004","attempts":1,"db_reads":20,"duration_ns":null,"parse_ns":null,"plan_ns":null,"execute_ns":null,"failed_attempts":null,"plan_cache_misses":null,"spans":[{"attempt":1,"span_id":"0000000000000005","parent_span_id":null}]},"attempt_delta":null,"db_reads_delta":null,"regression":false,"deltas":null,"signals":[]}],"profile":{"case_id":"case-a","tool_call":"lookup","query_shape":"item.lookup","tree_diff":{"same_tree":false,"operators":[{"path":[],"base":{"operator_type":"ProduceResults","rows":1,"db_hits":0,"time_ns":212167},"head":{"operator_type":"ProduceResults","rows":1,"db_hits":0,"time_ns":9459}},{"path":[0],"base":{"operator_type":"NodeByLabelScan","rows":1,"db_hits":1,"time_ns":8278792},"head":{"operator_type":"NodeIndexSeek","rows":1,"db_hits":1,"time_ns":151500}}]}},"outcomes":{"quality_metric":"answer_score","cases":[{"case_id":"case-a","base":{"input_tokens":820,"output_tokens":110,"cost_usd_micros":1250,"quality_bps":9500},"head":{"input_tokens":930,"output_tokens":160,"cost_usd_micros":1700,"quality_bps":9000},"deltas":{"input_tokens":110,"output_tokens":50,"cost_usd_micros":450,"quality_bps":-500},"worse":["input_tokens","output_tokens","cost_usd_micros","quality_bps"]},{"case_id":"case-b","base":null,"head":null,"deltas":{"input_tokens":null,"output_tokens":null,"cost_usd_micros":null,"quality_bps":null},"worse":[]},{"case_id":"case-base-only","base":null,"head":null,"deltas":{"input_tokens":null,"output_tokens":null,"cost_usd_micros":null,"quality_bps":null},"worse":[]},{"case_id":"case-head-only","base":null,"head":null,"deltas":{"input_tokens":null,"output_tokens":null,"cost_usd_micros":null,"quality_bps":null},"worse":[]},{"case_id":"case-incomplete","base":null,"head":null,"deltas":{"input_tokens":null,"output_tokens":null,"cost_usd_micros":null,"quality_bps":null},"worse":[]},{"case_id":"case-shape","base":null,"head":null,"deltas":{"input_tokens":null,"output_tokens":null,"cost_usd_micros":null,"quality_bps":null},"worse":[]}],"summary":{"input_tokens":{"measured_pairs":1,"aggregation":"sum","base":820,"head":930,"delta":110},"output_tokens":{"measured_pairs":1,"aggregation":"sum","base":110,"head":160,"delta":50},"cost_usd_micros":{"measured_pairs":1,"aggregation":"sum","base":1250,"head":1700,"delta":450},"quality_bps":{"measured_pairs":1,"aggregation":"mean","base":9500.0,"head":9000.0,"delta":-500.0}}},"diagnosis":{"items":[{"group_index":0,"checks":["attempts_and_failures","plan_change","cache_miss","execute_ns"],"largest_phase_increase":"execute_ns","unmeasured":["db_reads"],"attempts":{"base":[{"attempt":1,"span_id":"0000000000000001","status":"ok","duration_ns":8000000,"plan_cache":"hit-template"}],"head":[{"attempt":1,"span_id":"000000000000000a","status":"error","duration_ns":4000000,"plan_cache":"miss"},{"attempt":2,"span_id":"000000000000000b","status":"ok","duration_ns":18000000,"plan_cache":"hit-template"}]}},{"group_index":1,"checks":["more_reads"],"largest_phase_increase":null,"unmeasured":["duration_ns","parse_ns","plan_ns","execute_ns","failed_attempts","plan_cache_misses"],"attempts":{"base":[{"attempt":1,"span_id":"eeeeeeeeeeeeeeee","status":null,"duration_ns":null,"plan_cache":null}],"head":[{"attempt":1,"span_id":"ffffffffffffffff","status":null,"duration_ns":null,"plan_cache":null}]}},{"group_index":4,"checks":["attempts"],"largest_phase_increase":null,"unmeasured":["db_reads","duration_ns","parse_ns","plan_ns","execute_ns","failed_attempts","plan_cache_misses"],"attempts":{"base":[{"attempt":1,"span_id":"0000000000000001","status":null,"duration_ns":null,"plan_cache":null}],"head":[{"attempt":1,"span_id":"0000000000000002","status":null,"duration_ns":null,"plan_cache":null},{"attempt":2,"span_id":"0000000000000003","status":null,"duration_ns":null,"plan_cache":null}]}}],"unmatched":4,"guidance":{"attempts_and_failures":"Check the failed attempts and retry order. Validate inputs and retry only transient errors.","plan_change":"Compare the changed replay operators on identical inputs. Verify output equivalence separately.","cache_miss":"Compare warm runs with stable parameters. Check plan reuse and query shape churn.","execute_ns":"Inspect execution operators, reads and selectivity on comparable data.","more_reads":"Hold parameters and data fixed. Compare access paths and rows visited in a saved plan.","attempts":"Check retry limits and repeated tool invocations. Separate distinct calls with call slots."}}}
+</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const metrics = {
+  duration_ns: "Attempt time", db_reads: "DB reads", attempts: "Attempts",
+  failed_attempts: "Failures", plan_cache_misses: "Cache misses",
+  parse_ns: "Parse time", plan_ns: "Plan time", execute_ns: "Execution time"
+};
+const usage = {
+  input_tokens: "Input tokens", output_tokens: "Output tokens",
+  cost_usd_micros: "Cost", quality_bps: "Quality"
+};
+const planFields = {
+  rows: "rows", db_hits: "DB hits", time_ns: "time", rows_per_loop: "rows / loop",
+  loops: "loops", time_ns_per_loop: "time / loop", shared_read_blocks: "shared reads",
+  shared_hit_blocks: "shared hits", temp_read_blocks: "temp reads", temp_written_blocks: "temp writes"
+};
+let report, order, selected, findings, results, pageSize, requestId = 0;
+function node(tag, text, cls) {
+  const el = document.createElement(tag);
+  if (text != null) el.textContent = text;
+  if (cls) el.className = cls;
+  return el;
+}
+function button(text, action) {
+  const el = node("button", text);
+  el.onclick = action;
+  return el;
+}
+function format(n, field, delta = false) {
+  if (n == null) return "Unknown";
+  if (Math.abs(n) > Number.MAX_SAFE_INTEGER) return "Out of range";
+  const sign = n < 0 ? "−" : delta && n > 0 ? "+" : "";
+  const v = Math.abs(n);
+  if (field === "cost_usd_micros") return sign + "$" + (v / 1e6).toFixed(6);
+  if (field === "quality_bps") return sign + (v / 100).toFixed(2) + (delta ? " pp" : "%");
+  if (field.includes("_ns")) {
+    if (v > 0 && v < 1000) return sign + v + " ns";
+    if (v > 0 && v < 1e6) return sign + +(v / 1e3).toFixed(3) + " µs";
+    return sign + +(v / 1e6).toFixed(3) + " ms";
+  }
+  return sign + v.toLocaleString("en-US");
+}
+function tone(delta, field) {
+  if (!delta) return "";
+  return (field === "quality_bps" ? -delta : delta) > 0 ? "up" : "down";
+}
+function check(ok) {
+  if (!ok) throw new Error("Invalid comparison");
+}
+function validate(data) {
+  check(data?.schema_version === 2 && [undefined, "large"].includes(data.mode));
+  check(Array.isArray(data.groups) && data.groups.length <= 5000);
+  const num = n => n === null || Number.isFinite(n);
+  const id = s => typeof s === "string" && /^[a-f0-9]{16}$/.test(s);
+  const label = s => typeof s === "string" && /^[\w.-]{1,64}$/.test(s);
+  function measures(row, fields) {
+    for (const side of [row.base, row.head, row.deltas]) {
+      if (side === null) continue;
+      check(side && Object.keys(fields).every(k => num(side[k]) && (side === row.deltas || side[k] >= 0)));
+    }
+  }
+  data.groups.forEach(g => {
+    check(label(g.case_id) && label(g.tool_call) && label(g.query_shape));
+    check(g.call_slot === undefined || label(g.call_slot));
+    check(["paired", "base_only", "head_only"].includes(g.status) && Array.isArray(g.signals));
+    check(Boolean(g.base) === (g.status !== "head_only") && Boolean(g.head) === (g.status !== "base_only"));
+    check(Boolean(g.deltas) === (g.status === "paired"));
+    measures(g, metrics);
+    for (const side of [g.base, g.head]) {
+      if (!side) continue;
+      if (data.mode !== "large") {
+        check(label(side.trace_id) && Array.isArray(side.spans));
+        check(side.spans.every(s => id(s.span_id) && Number.isInteger(s.attempt) &&
+          (s.parent_span_id == null || id(s.parent_span_id))));
+      }
+    }
+  });
+  if (data.mode === "large") check(Number.isInteger(data.large?.total_groups) && label(data.large.rank_by));
+  if (data.diagnosis) {
+    check(Array.isArray(data.diagnosis.items));
+    data.diagnosis.items.forEach(item => {
+      check(Number.isInteger(item.group_index) && data.groups[item.group_index] && Array.isArray(item.checks));
+      check(item.checks.every(k => typeof k === "string" && typeof data.diagnosis.guidance[k] === "string"));
+      if (item.attempts) {
+        for (const arm of ["base", "head"]) {
+          const spans = data.groups[item.group_index][arm].spans;
+          const records = item.attempts[arm];
+          check(Array.isArray(records) && records.length === spans.length);
+          check(records.every((a, i) => a.span_id === spans[i].span_id && a.attempt === spans[i].attempt &&
+            [null, "error", "ok"].includes(a.status) && num(a.duration_ns)));
+        }
+      }
+    });
+  }
+  if (data.outcomes) {
+    check(label(data.outcomes.quality_metric) || data.outcomes.quality_metric === null);
+    check(Array.isArray(data.outcomes.cases));
+    data.outcomes.cases.forEach(c => {check(label(c.case_id)); measures(c, usage)});
+  }
+  const plans = data.profile ? [data.profile] : data.profiles ?? [];
+  check(Array.isArray(plans) && plans.length <= 32);
+  plans.forEach(p => {
+    check(label(p.case_id) && (p.engine === undefined || label(p.engine)));
+    check(typeof p.tree_diff?.same_tree === "boolean" && Array.isArray(p.tree_diff.operators));
+    p.tree_diff.operators.forEach(o => {
+      check(Array.isArray(o.path) && o.path.every(Number.isInteger));
+      for (const side of [o.base, o.head]) {
+        if (side === null) continue;
+        check(typeof side.operator_type === "string" && side.operator_type.length <= 64);
+        check(Object.keys(planFields).every(k => side[k] == null || num(side[k])));
+      }
+    });
+  });
+}
+function defaultMetric(g) {
+  const key = $("sort").value;
+  if (key !== "priority") return key;
+  return ["duration_ns", "db_reads", "attempts"].find(k => g.deltas?.[k] > 0) ??
+    (g.base?.duration_ns != null || g.head?.duration_ns != null ? "duration_ns" : "attempts");
+}
+function renderList() {
+  const list = $("list");
+  list.replaceChildren();
+  $("count").textContent = order.length + " of " + report.groups.length;
+  $("more").hidden = order.length <= pageSize;
+  if (!order.length) list.append(node("p", "No matching calls", "empty"));
+  for (const i of order.slice(0, pageSize)) {
+    const g = report.groups[i];
+    const item = button("", () => {
+      selected = i;
+      for (const b of list.children) b.setAttribute("aria-current", String(b === item));
+      showCall();
+    });
+    item.setAttribute("aria-current", String(selected === i));
+    const top = node("span", null, "row");
+    const field = defaultMetric(g), delta = g.deltas?.[field];
+    const unit = field === "db_reads" ? "read" : field === "attempts" ? "attempt" : "";
+    const short = unit ? " " + unit + (Math.abs(delta) === 1 ? "" : "s") : "";
+    const label = g.status === "base_only" ? "Base only" : g.status === "head_only" ? "Head only" :
+      format(delta, field, true) + (delta == null ? "" : short);
+    top.append(node("span", g.case_id), node("span", label, tone(delta, field)));
+    item.append(top, node("span", [g.tool_call, g.call_slot, g.query_shape].filter(Boolean).join(" · "), "small"));
+    list.append(item);
+  }
+}
+function filterCalls() {
+  const q = $("find").value.trim().toLowerCase(), filter = $("filter").value;
+  const field = $("sort").value;
+  const score = i => {
+    const g = report.groups[i];
+    if (field !== "priority") return g.deltas?.[field] ?? -Infinity;
+    return findings.has(i) ? 10000 - findings.get(i).priority : g.signals.length;
+  };
+  order = report.groups.map((_, i) => i).filter(i => {
+    const g = report.groups[i];
+    if (filter === "signals" && !g.signals.length) return false;
+    if (filter === "unmatched" && g.status === "paired") return false;
+    return [g.case_id, g.tool_call, g.query_shape, g.call_slot].join(" ").toLowerCase().includes(q);
+  }).sort((a,b) => score(b) - score(a));
+  pageSize = 50;
+  selected = order[0];
+  renderList();
+  $("list").scrollTop = 0;
+  showCall();
+}
+function chart(group) {
+  const box = node("div", null, "plot"), header = node("div", null, "row");
+  const choice = node("select");
+  choice.setAttribute("aria-label", "Chart metric");
+  for (const [key, name] of Object.entries(metrics)) choice.add(new Option(name, key));
+  choice.value = defaultMetric(group);
+  const delta = node("span");
+  header.append(choice, delta);
+  const body = node("div");
+  body.setAttribute("aria-live", "polite");
+  box.append(header, body);
+  function draw() {
+    const key = choice.value, change = group.deltas?.[key];
+    delta.className = "change " + tone(change, key);
+    delta.textContent = change == null ? "No delta" : format(change, key, true);
+    body.replaceChildren();
+    const scale = Math.max(group.base?.[key] ?? 0, group.head?.[key] ?? 0, 1);
+    for (const side of ["base", "head"]) {
+      const row = node("div", null, "bars " + side), track = node("div", null, "track");
+      const bar = node("div", null, "bar"), value = group[side]?.[key];
+      bar.style.width = (value ?? 0) * 100 / scale + "%";
+      const attempts = findings.get(selected)?.attempts?.[side];
+      if (key === "duration_ns" && value && attempts?.length <= 16 &&
+          attempts.every(a => a.duration_ns != null) &&
+          attempts.reduce((sum, a) => sum + a.duration_ns, 0) === value) {
+        for (const a of attempts) {
+          const segment = node("span", null, a.status === "error" ? "failed" : "");
+          segment.style.width = a.duration_ns * 100 / value + "%";
+          bar.append(segment);
+        }
+      }
+      track.append(bar);
+      track.setAttribute("aria-hidden", "true");
+      row.append(node("b", side === "base" ? "Baseline" : "Candidate"), track,
+                 node("code", group[side] ? format(value, key) : "Absent"));
+      body.append(row);
+    }
+    const observed = findings.get(selected)?.attempts?.head;
+    if (key === "duration_ns" && observed?.some(a => a.status === "error")) {
+      const sequence = observed.slice(0, 6).map(a => "#" + a.attempt + " " +
+        (a.status === "error" ? "failed" : a.status ?? "unknown") + " (" + format(a.duration_ns, key) + ")");
+      if (observed.length > 6) sequence.push("…");
+      body.append(node("p", "Candidate: " + sequence.join(" → "), "sequence"));
+    }
+    const note = group.shape_changed ? "The query shape changed. Compare the two shapes separately." :
+      !group.deltas ? "This call has no matching group in the other run." :
+      change == null ? "Missing measurements prevent a comparison." :
+      key.endsWith("_ns") ? "Sum across attempts. Overlapping calls can add up to more than elapsed time." :
+      "Change is candidate minus baseline.";
+    body.append(node("p", note, "small"));
+  }
+  choice.onchange = draw;
+  draw();
+  return box;
+}
+function table(headers, cls) {
+  const t = node("table", null, cls), tr = t.createTHead().insertRow();
+  for (const title of headers) tr.append(node("th", title));
+  t.createTBody();
+  return t;
+}
+function compareTable(data, fields) {
+  const t = table(["Metric", "Baseline", "Candidate", "Change"]);
+  for (const [key, title] of Object.entries(fields)) {
+    const tr = t.tBodies[0].insertRow(), d = data.deltas?.[key];
+    tr.insertCell().textContent = title;
+    for (const arm of ["base", "head"]) {
+      tr.insertCell().textContent = data[arm] ? format(data[arm][key], key) : "Absent";
+    }
+    tr.append(node("td", d == null ? "—" : format(d, key, true), tone(d, key)));
+  }
+  return t;
+}
+function planView(plan) {
+  const box = node("div");
+  const state = plan.tree_diff.same_tree ? "Same operator structure" : "Operator structure changed";
+  box.append(node("p", (plan.engine ?? "relate") + " · " + state +
+    ". A saved plan describes a separate replay. Paths identify positions, not equivalent work.", "note"));
+  const t = table(["Path", "Baseline", "Candidate"], "plan");
+  for (const op of plan.tree_diff.operators) {
+    const tr = t.tBodies[0].insertRow();
+    tr.insertCell().textContent = op.path.join(".") || "root";
+    for (const arm of ["base", "head"]) {
+      const side = op[arm], td = tr.insertCell();
+      td.textContent = side?.operator_type ?? "Absent";
+      if (!side) continue;
+      for (const [key, title] of Object.entries(planFields)) {
+        if (side[key] != null) td.append(node("div", title + ": " + format(side[key], key), "small"));
+      }
+    }
+  }
+  box.append(t);
+  return box;
+}
+function spansView(g) {
+  const t = table(["Run / attempt", "Trace ID", "Span ID", "Parent"]);
+  for (const arm of ["base", "head"]) {
+    if (!g[arm]) continue;
+    const evidence = findings.get(selected)?.attempts?.[arm];
+    for (const [i, span] of g[arm].spans.entries()) {
+      const tr = t.tBodies[0].insertRow();
+      const record = evidence?.[i];
+      const label = arm + " / " + span.attempt +
+        (record ? " · " + (record.status ?? "unknown") + " · " + format(record.duration_ns, "duration_ns") : "");
+      for (const value of [label, g[arm].trace_id, span.span_id, span.parent_span_id ?? "—"]) {
+        tr.insertCell().textContent = value;
+      }
+    }
+  }
+  return t;
+}
+function showCall() {
+  const target = $("detail"), g = report.groups[selected];
+  target.replaceChildren();
+  if (!g) {
+    target.append(node("h2", "No calls to show"), node("p", report.groups.length ?
+      "Clear your search or change the filter." : "This report contains no returned groups.", "note"));
+    return;
+  }
+  const context = [g.case_id, g.tool_call, g.call_slot].filter(Boolean).join(" / ");
+  const title = node("h2", g.query_shape);
+  title.setAttribute("aria-live", "polite");
+  target.append(node("p", context, "context"), title, chart(g));
+  const tabs = node("div", null, "tabs"), body = node("div");
+  tabs.setAttribute("role", "group");
+  tabs.setAttribute("aria-label", "Evidence");
+  function tab(name, render) {
+    const b = button(name, () => {
+      for (const child of tabs.children) child.setAttribute("aria-pressed", String(child === b));
+      body.replaceChildren(render());
+    });
+    tabs.append(b);
+  }
+  tab("Database", () => compareTable(g, metrics));
+  const plans = report.profile ? [report.profile] : report.profiles ?? [];
+  const plan = plans.find(p => ["case_id", "tool_call", "query_shape", "call_slot"].every(k => p[k] === g[k]));
+  if (plan) tab("Plan replay", () => planView(plan));
+  const outcome = results.get(g.case_id);
+  if (outcome && (outcome.base || outcome.head)) tab("Case outcome", () => {
+    const box = node("div"), quality = report.outcomes.quality_metric;
+    box.append(node("p", "Once per case, across all tool calls." +
+      (quality ? " Quality: " + quality + ". Changes are in percentage points." : ""), "note"),
+      compareTable(outcome, usage));
+    return box;
+  });
+  if (report.mode !== "large") tab("Spans", () => spansView(g));
+  target.append(tabs, body);
+  tabs.firstChild.click();
+  const finding = findings.get(selected);
+  if (finding) {
+    const list = node("ol");
+    for (const key of finding.checks) list.append(node("li", report.diagnosis.guidance[key]));
+    target.append(node("h3", "What to check", "checks"), list);
+  } else if (!report.diagnosis && g.signals.length) {
+    target.append(node("p", "Run with --diagnose for suggested checks.", "note"));
+  }
+}
+function load(data, sample = false) {
+  validate(data);
+  report = data;
+  results = new Map((data.outcomes?.cases ?? []).map(c => [c.case_id, c]));
+  findings = new Map((data.diagnosis?.items ?? []).map((v,i) => [v.group_index, {...v, priority:i}]));
+  const matched = data.groups.filter(g => g.status === "paired").length;
+  const signals = data.groups.filter(g => g.signals.length).length;
+  $("source").textContent = sample ? "Synthetic example" : "Local report";
+  $("scope").textContent = data.mode === "large" ?
+    "Top increases in " + data.large.rank_by + " · " + data.groups.length + " of " +
+      data.large.total_groups + " groups shown · Partial report" :
+    matched + " matched · " + (data.groups.length - matched) + " unmatched · " + signals + " with signals";
+  $("sample").hidden = sample;
+  $("find").value = "";
+  $("filter").value = "all";
+  $("sort").value = "priority";
+  $("error").hidden = true;
+  filterCalls();
+}
+function sampleReport() {
+  ++requestId;
+  load(JSON.parse($("example").textContent), true);
+}
+$("sample").onclick = sampleReport;
+$("open").onclick = () => $("file").click();
+$("file").onchange = async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  const request = ++requestId;
+  event.target.value = "";
+  try {
+    check(file.size <= 7 * 1024 * 1024);
+    const raw = await file.text();
+    if (request === requestId) load(JSON.parse(raw));
+  } catch {
+    if (request !== requestId) return;
+    $("error").textContent = "Could not open this file. Choose a version 2 comparison JSON report up to 7 MiB. The previous report is still open.";
+    $("error").hidden = false;
+  }
+};
+$("more").onclick = () => {
+  const index = pageSize;
+  pageSize += 50;
+  renderList();
+  $("list").children[index]?.focus();
+};
+$("find").oninput = filterCalls;
+$("sort").onchange = $("filter").onchange = filterCalls;
+sampleReport();
+</script>
+</body>
+</html>

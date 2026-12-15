@@ -1,17 +1,22 @@
 # Relate Trace Lineage
 
-**Find the database calls that slowed down, retried, or did more work between agent runs.**
+**Performance regression analysis for database-backed AI agents.**
 
-Compare two runs of the same workload. Trace Lineage matches tool calls,
-shows changes in retries, failures, timing, cache misses, and database reads,
-and links each comparison to the underlying spans. You can attach saved
-Relate `PROFILE` plans to investigate a query further.
+Which tool call changed, how much work did its database attempts do, and did
+the agent still return the right answer? Compare two runs of the same workload
+by case, tool, call slot and query shape. Follow a change to its attempts,
+inspect a saved plan, and check the case's token use, cost and quality.
 
 Trace Lineage is a third-party [Relate command extension](https://relatedb.ai/docs/reference/cli/extension/).
-It reads local JSONL or OpenTelemetry (OTLP) JSON files and returns JSON.
-Analysis requires no tracing server and does not query or modify your database.
+The extension reads local JSONL or OpenTelemetry (OTLP) JSON and returns JSON.
+It needs Python 3 and the Relate CLI. Analysis opens no network connection
+and does not query your database. The optional examples run real local queries.
 
-[Quickstart](#quickstart) · [Development tools](#development-tools) · [Agent setup](#agent-setup) · [Playground](#visualize-a-comparison-in-relate-playground)
+**Try it now:** open [the offline viewer](viewer/index.html) from a local
+checkout. Its synthetic example includes a failed attempt, a successful retry
+and a plan change. No installation is needed to explore the example.
+
+[Capture a run](#capture-and-compare-a-real-database-call) · [Released CLI](#quickstart) · [Development tools](#development-tools) · [Agent setup](#agent-setup) · [Playground](#visualize-a-comparison-in-relate-playground)
 
 ## Why did the lookup spend 14 ms more in database attempts?
 
@@ -46,6 +51,37 @@ flowchart TD
     G --> H["Choose a call to investigate"]
     G --> I["Check CI limits in the development build"]
 ```
+
+## Capture and compare a real database call
+
+These tools are in the **0.3.0-dev.2 checkout**. The published v0.2.1 release
+has the [comparison and graph commands](#quickstart).
+
+From the checkout root, with Python 3.9+ and an extension-capable `relate`
+on your path, run:
+
+```sh
+python3 -B examples/tool_agent.py --out demo
+```
+
+The [shipping example](examples/tool_agent.py) creates a temporary Relate store,
+captures two runs, checks three cart totals, and installs the local extension
+in a temporary configuration. Choose a new output directory for each run.
+Open [viewer/index.html](viewer/index.html) in a browser and select
+**Open report → demo/report.json**.
+
+- Select **standard / lookup / shipping**. The candidate omits a parameter,
+  then retries with it. The total is still 35. Durations include CLI startup.
+- Compare **Database**, **Plan replay** and **Spans**. A retry can add work
+  even when the replay uses the same operators. Read counts stay unknown
+  unless the caller measured them.
+- Follow [the Python capture recipe](skills/relate-trace-lineage/references/tools.md#capture-without-a-collector)
+  to wrap your own DB calls. No collector or OpenTelemetry SDK is required.
+
+[![Offline viewer showing an 8 ms baseline and a 4 ms failure followed by an 18 ms retry](viewer/overview.png)](viewer/index.html)
+
+The screenshot uses the fixed synthetic traces above. Timings in your local
+example will vary.
 
 ## Quickstart
 
@@ -96,7 +132,7 @@ See the [capture recipe and field types](skills/relate-trace-lineage/references/
 
 ## Development tools
 
-The following examples use **v0.3.0-dev.1**. From the development checkout,
+The following examples use **v0.3.0-dev.2**. From the development checkout,
 install the local package in a temporary configuration in a separate shell.
 The v0.2.1 checkout above contains the released commands only.
 
@@ -105,6 +141,35 @@ export XDG_CONFIG_HOME="$(mktemp -d)"
 relate extension install trace-lineage --from "$PWD/package"
 relate run trace-lineage --help
 ```
+
+### Investigate a regression with agent outcomes
+
+```sh
+relate run trace-lineage --database :memory: --input-format otlp-json \
+  --base tests/fixtures/v02/otel-base.json --head tests/fixtures/v02/otel-head.json \
+  --profile-pair tests/fixtures/v02/profile-pair.json \
+  --diagnose --outcomes tests/fixtures/outcomes.json > comparison.json
+```
+
+Open `comparison.json` in the viewer, or read `diagnosis.items[0]` and follow
+`group_index` into `groups`. The first candidate attempt failed after 4 ms.
+Execution time increased by 11 ms across attempts. Check the failed span
+before attributing the delay to the plan change.
+
+In this synthetic example, the case consumed 110 more input tokens and 50
+more output tokens. Its reported cost rose by $0.000450 and its score fell
+from 95% to 90%. `--outcomes` counts a case once even if it made several
+database calls. It never estimates a price or grades an answer.
+
+| Task | Input or command |
+| --- | --- |
+| [Capture without a collector](skills/relate-trace-lineage/references/tools.md#capture-without-a-collector) | `from scripts.trace_capture import capture` |
+| [Check a local model's answers](skills/relate-trace-lineage/references/tools.md#run-a-local-model) | `examples/repo_agent.py` with a local MLX model and SQLite |
+| [Compare plans from other engines](skills/relate-trace-lineage/references/tools.md#compare-postgresql-or-sqlite-plans) | `--profile-pair` with `engine: postgresql` or `sqlite` |
+| [Prioritize calls](skills/relate-trace-lineage/references/tools.md#investigate-a-call) | `--diagnose` |
+| [Compare case outcomes](skills/relate-trace-lineage/references/tools.md#compare-case-outcomes) | `--outcomes outcomes.json` |
+| [Rank large files](skills/relate-trace-lineage/references/tools.md#rank-large-files) | `python3 scripts/large_compare.py --base base.jsonl --head head.jsonl --diagnose` |
+| [Explore a report offline](skills/relate-trace-lineage/references/tools.md#open-a-report-offline) | Open `viewer/index.html` and select a comparison JSON file |
 
 ### Which call should I investigate first?
 
@@ -206,11 +271,17 @@ query creates nodes in the browser's sandbox each time it runs.
 The [graph reference](skills/relate-trace-lineage/references/tools.md#visualize-a-comparison)
 describes case filtering, the graph properties, and what goes into the export.
 
-## Roadmap: closing the optimization loop
+## How to use this in an optimization cycle
 
-Trace Lineage can compare runs and check DB regression limits. The proposed
-workflow below adds automated capture, code changes, and independent quality
-checks. Today, your application or evaluation harness handles those steps.
+Use your tracing backend to find an execution and your evaluation harness to
+score it. Trace Lineage answers a narrower question: which **database attempts**
+changed between these cases? It links measurements and replay evidence to a
+specific tool call. Your application still owns the change and the rerun.
+
+Local checks cover a scripted agent against Relate and a Qwen3-4B agent that
+chooses SQLite tools over this repository's tracked files. Both examples test
+answers independently of query plans. These checks do not establish production
+latency, billing accuracy, or time saved by an engineer.
 
 ```mermaid
 flowchart TD
@@ -233,7 +304,9 @@ gh skill publish --dry-run
 ```
 
 The build writes four Relate archives for macOS and Linux (amd64 and
-arm64) plus a separate agent skill archive. The Relate payload contains
+arm64) plus a skill archive and a companion tools archive. Extract the tools
+archive into a fresh directory for the Python helpers, examples, local
+package and viewer. The model example needs a Git checkout. The Relate payload contains
 only the manifest and the executable; it uses the platform's Python 3.
 The executable embeds the [Apache 2.0 license](LICENSE). Its initial
 comparison logic adapts the Trace Lineage prototype at `7cbb31ca`;
