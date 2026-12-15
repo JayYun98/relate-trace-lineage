@@ -18,6 +18,7 @@ Use the explicit input format when reading OTLP.
 | Extract sanitized attempt records | `--normalize --input-format otlp-json --base run.otlp.json` |
 | Compare with saved PROFILE evidence | Add `--profile-pair pair.json` |
 | Use the v0.1 JSONL report contract | Add `--report-version 1` |
+| Inspect overlapping attempts (development build) | `--timeline --input-format otlp-json --base run.json`, optionally `--head other.json` |
 | Rank increases (development build) | Add `--rank-by db_reads` to a version 2 JSON comparison |
 | Tune latency reporting | Add `--min-latency-ms N` (default 5; integer) |
 | Export a Playground graph (v0.2.1+) | Add `--graph`; optionally add `--graph-case CASE` |
@@ -201,6 +202,43 @@ indexes for `unmatched` calls, `unmeasured` pairs (including incomplete
 attempt data), and `non_increasing` pairs. Only measured positive deltas
 are ranked. Use the flag with a version 2 JSON comparison, optionally
 including a PROFILE pair.
+
+## Inspect an attempt timeline
+
+Use the original OTLP export. Normalized JSONL keeps durations but omits
+timestamps. Add `--otlp-map map.json` if your export uses custom attributes.
+For one run, supply only `--base`. To inspect two runs with the development
+build, use:
+
+```sh
+relate run trace-lineage --database :memory: --timeline --input-format otlp-json \
+  --base tests/fixtures/v02/otel-base.json --head tests/fixtures/v02/otel-head.json
+```
+
+The head case starts with a 4 ms failure and a cache miss. The next
+attempt starts at 30 ms and lasts 18 ms. The two attempts cover 22 ms
+of a 48 ms window. The 26 ms gap has no observed DB attempt. Its cause
+is unknown.
+
+Each entry in `cases` is one arm and case. Match attempts to a ranked
+group by case, tool, slot, query shape, and span IDs. The earliest fully
+timed attempt in each case starts at `offset_ns: 0`. Offsets are independent
+between cases and runs. The extension assumes comparable clocks within a trace.
+
+Read `timed_attempts` and `total_attempts` before interpreting `observed`:
+
+- `summed_ns` adds attempt durations, counting concurrent attempts separately.
+- `covered_ns` counts time with at least one active attempt. `overlap_ns`
+  counts time with at least two active attempts, even if three or more overlap.
+- `window_ns` spans the first start to the last end. `gap_ns` is the window
+  minus coverage. These numbers describe the selected spans, not the entire run.
+- `peak_concurrency` is the largest number of simultaneous attempts.
+  An end and start at the same instant do not overlap.
+
+If either timestamp is missing, the attempt appears last with null timing.
+For `partial` coverage, summaries describe only the fully timed subset.
+With no complete intervals, `coverage` is `unavailable` and `observed` is null.
+Use this mode separately from ranking, doctor, normalization, PROFILE, or graph export.
 
 ## Visualize a comparison
 

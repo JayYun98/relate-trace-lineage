@@ -6,7 +6,10 @@ license: Apache-2.0
 
 # Relate Trace Lineage
 
-1. Pair the baseline and candidate files from the same workload. Identify
+1. For overlap, gaps, or retry timing, check the installed command's help for
+   `--timeline` and [inspect the original OTLP spans](references/tools.md#inspect-an-attempt-timeline).
+   One export is enough. Report timing coverage and avoid inferring the cause of gaps.
+   For comparisons, pair files from the same workload. Identify
    their format: sanitized attempt JSONL or OTLP JSON with database attempt
    spans. For existing OTLP attributes, see
    [explicit mappings](references/tools.md#map-existing-otlp-exports).

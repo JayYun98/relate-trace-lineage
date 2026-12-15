@@ -253,6 +253,7 @@ def otlp_row(span, mapping):
         if duration < 0:
             raise InvalidInput("OTLP span end time precedes start time")
         row["duration_ns"] = duration
+        row["_start_ns"] = times["startTimeUnixNano"]
 
     status = span.get("status", {})
     if not isinstance(status, dict):
@@ -287,7 +288,7 @@ def read_otlp(path, mapping=DEFAULT_OTLP_MAP):
         )
 
 
-def validate_rows(sources, report_version):
+def validate_rows(sources, report_version, *, timeline=False):
     count, spans, ordinals = 0, set(), set()
     trace_roots, root_traces, slot_modes = {}, {}, {}
     for arm, events in sources:
@@ -321,6 +322,8 @@ def validate_rows(sources, report_version):
                 row["db_reads"] = reads
 
             if report_version == 2:
+                if timeline and "_start_ns" in event:
+                    row["_start_ns"] = event["_start_ns"]
                 parent = event.get("parent_span_id")
                 if parent is not None:
                     identifier("parent_span_id", parent)
@@ -511,6 +514,65 @@ def compare(rows, report_version, min_latency_ns):
     report = {} if report_version == 1 else {"schema_version": 2}
     report.update(missing_cases=missing_cases, groups=comparisons)
     return report
+
+
+def interval_stats(intervals):
+    """Sweep half-open intervals; simultaneous boundaries share one change."""
+    if not intervals:
+        return None
+    changes = {}
+    for start, end in intervals:
+        changes[start] = changes.get(start, 0) + 1
+        changes[end] = changes.get(end, 0) - 1
+    times = sorted(changes)
+    active = peak = covered = overlap = 0
+    previous = times[0]
+    for time in times:
+        if active:
+            covered += time - previous
+        if active > 1:
+            overlap += time - previous
+        active += changes[time]
+        peak = max(peak, active)
+        previous = time
+    window = times[-1] - times[0]
+    return {
+        "summed_ns": sum(end - start for start, end in intervals),
+        "covered_ns": covered, "window_ns": window, "gap_ns": window - covered,
+        "overlap_ns": overlap, "peak_concurrency": peak,
+    }
+
+
+def attempt_timeline(rows):
+    cases = {}
+    for arm, row in rows:
+        cases.setdefault((arm, row["case"]), []).append(row)
+    output = []
+    for (arm, case), attempts in sorted(cases.items()):
+        attempts.sort(key=lambda row: (row.get("_start_ns", UINT64_MAX + 1), row["span_id"]))
+        origin = attempts[0].get("_start_ns")
+        intervals, events = [], []
+        for row in attempts:
+            offset = None
+            if "_start_ns" in row:
+                offset = row["_start_ns"] - origin
+                intervals.append((offset, offset + row["duration_ns"]))
+            event = {field: row.get(field) for field in (
+                "span_id", "parent_span_id", "tool_call", "query_shape", "attempt",
+                "status", "plan_cache", "duration_ns",
+            )}
+            if "call_slot" in row:
+                event["call_slot"] = row["call_slot"]
+            event["offset_ns"] = offset
+            events.append(event)
+        coverage = "complete" if len(intervals) == len(events) else "partial"
+        output.append({
+            "arm": arm, "case_id": case, "trace_id": attempts[0]["trace_id"],
+            "coverage": coverage if intervals else "unavailable",
+            "timed_attempts": len(intervals), "total_attempts": len(events),
+            "observed": interval_stats(intervals), "attempts": events,
+        })
+    return {"mode": "timeline", "schema_version": 1, "cases": output}
 
 
 def rank_increases(groups, metric):
@@ -751,6 +813,7 @@ def walk(envelope):
     rank_by = envelope.get("rank-by", "")
     profile_pair = envelope.get("profile-pair", "")
     normalize = envelope.get("normalize", False)
+    timeline = envelope.get("timeline", False)
     doctor = envelope.get("doctor", False)
     graph = envelope.get("graph", False)
     graph_case = envelope.get("graph-case", "")
@@ -764,6 +827,8 @@ def walk(envelope):
         raise InvalidInput("--min-latency-ms must be a nonnegative integer")
     if not isinstance(profile_pair, str):
         raise InvalidInput("--profile-pair must be a file path")
+    if type(timeline) is not bool:
+        raise InvalidInput("--timeline must be boolean")
     if type(doctor) is not bool:
         raise InvalidInput("--doctor must be boolean")
     if type(normalize) is not bool:
@@ -788,6 +853,13 @@ def walk(envelope):
     def read(path):
         return read_jsonl(path) if input_format == "jsonl" else read_otlp(path, mapping)
 
+    if timeline:
+        if (input_format != "otlp-json" or report_version != 2 or not base
+                or doctor or normalize or graph or profile_pair or rank_by):
+            raise InvalidInput("--timeline requires --input-format otlp-json and --base, "
+                               "optionally --head and --otlp-map, without other output modes")
+        sources = ((arm, read(path)) for arm, path in zip(ARMS, (base, head)) if path)
+        return attempt_timeline(validate_rows(sources, report_version, timeline=True))
     if doctor:
         if not base or normalize or graph or profile_pair or report_version != 2:
             raise InvalidInput("--doctor requires --base and cannot be combined with "

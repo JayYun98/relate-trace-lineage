@@ -74,6 +74,11 @@ def smoke_otlp_map(trace, scratch):
     assert tuple(group[key] for key in keys) == tuple(labels.values())
     assert (group["deltas"]["attempts"], group["deltas"]["db_reads"]) == (1, 6)
     inputs = doctor("ready", *flags, *pair, counts=paired)["inputs"]
+    timeline = trace("--timeline", *flags, *pair)
+    assert [(case["arm"], case["total_attempts"], case["observed"])
+            for case in timeline["cases"]] == [("base", 1, None), ("head", 2, None)]
+    assert all(event["call_slot"] == "alpha" for case in timeline["cases"]
+               for event in case["attempts"])
     assert [(inputs[arm]["attempts"], inputs[arm]["measured"]["db_reads"])
             for arm in ("base", "head")] == [(1, 1), (2, 2)]
     normalized = []
