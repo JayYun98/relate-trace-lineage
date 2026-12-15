@@ -45,6 +45,8 @@ license: Apache-2.0
 
 **Repeatability:** [Compare independent pairs](references/tools.md#compare-repeated-runs) and report measurement coverage with the increase frequency.
 
+**CI:** [Check regression limits](references/tools.md#check-regression-limits) and distinguish missing evidence from a passing check.
+
 **Visualization:** Follow [Visualize a comparison](references/tools.md#visualize-a-comparison)
 when the user asks to see the graph. Check `relate run trace-lineage --help`
 for `--graph` when using an older installation.

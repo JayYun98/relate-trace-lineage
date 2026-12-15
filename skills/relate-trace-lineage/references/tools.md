@@ -22,6 +22,7 @@ Use the explicit input format when reading OTLP.
 | Rank increases (development build) | Add `--rank-by db_reads` to a version 2 JSON comparison |
 | Combine files from one run (development build) | `--shards --base before.json --head after.json` |
 | Check repeatability (development build) | `--runs pairs.json` |
+| Apply CI limits (development build) | `--policy limits.json` |
 | Tune latency reporting | Add `--min-latency-ms N` (default 5; integer) |
 | Export a Playground graph (v0.2.1+) | Add `--graph`; optionally add `--graph-case CASE` |
 
@@ -272,6 +273,28 @@ repetition is `absent`; one-sided groups are `base_only` or `head_only`.
 For each metric, `increase_fraction` uses only measured pairs. Report
 both increased/measured and measured/total. No measurements means a null
 fraction. These are observed counts, not statistical significance.
+
+## Check regression limits
+
+Use a file such as `{"max_delta":{"duration_ns":10000000,"failed_attempts":0}}`.
+Choose one or more ranking metrics with nonnegative integer limits. A measured
+increase strictly above its limit fails the check, even if other measurements
+are unavailable. Without a violation, empty input, unmatched groups, or
+missing required measurements make the result inconclusive. Only a fully
+measured comparison within limits passes. Each repetition is evaluated
+individually. Inspect `policy.evaluations` by run ID and zero-based group index.
+
+The extension emits JSON for all verdicts. From the development checkout,
+use the matching script for a CI exit status:
+
+```sh
+relate run trace-lineage --database :memory: --runs pairs.json --policy limits.json > report.json &&
+  python3 scripts/check_policy.py limits.json < report.json
+```
+
+The script checks the supplied policy against the comparison and exits
+0 for pass, 1 for failure, 2 for inconclusive, or 3 for invalid input.
+It also accepts version 2 comparisons from `--base` and `--head`.
 
 ## Visualize a comparison
 

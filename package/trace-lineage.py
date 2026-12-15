@@ -790,6 +790,37 @@ def run_comparison(path):
     return {"mode": "runs", "schema_version": 1, "run_ids": ids, "groups": results}
 
 
+def policy_limits(spec):
+    if not isinstance(spec, dict) or set(spec) != {"max_delta"}:
+        raise InvalidInput("expected a max_delta policy")
+    limits = spec["max_delta"]
+    if not isinstance(limits, dict) or not limits or limits.keys() - set(RANK_METRICS):
+        raise InvalidInput("max_delta requires one or more supported ranking metrics")
+    for field, limit in limits.items():
+        uint(limit, UINT64_MAX, field + " limit")
+    return limits
+
+
+def evaluate_policy(report, limits):
+    evaluations = []
+    repeated = report.get("mode") == "runs"
+    for index, group in enumerate(report["groups"]):
+        samples = group["samples"] if repeated else [group]
+        for sample in samples:
+            for field, limit in sorted(limits.items()):
+                delta = sample["deltas"][field] if sample["status"] == "paired" else None
+                status = "inconclusive" if delta is None else ("fail" if delta > limit else "pass")
+                evaluations.append({
+                    "group_index": index, "run_id": sample.get("run_id"),
+                    "metric": field, "delta": delta, "limit": limit, "status": status,
+                })
+    states = {entry["status"] for entry in evaluations}
+    verdict = "pass" if states == {"pass"} else "inconclusive"
+    if "fail" in states:
+        verdict = "fail"
+    return {"verdict": verdict, "max_delta": limits, "evaluations": evaluations}
+
+
 def profile_diff(path, groups):
     pair = load_json(read_file(path))
     if not isinstance(pair, dict):
@@ -967,6 +998,11 @@ def walk(envelope):
     if any(not isinstance(envelope.get(arm, ""), str) for arm in ARMS):
         raise InvalidInput("--base and --head must be file paths")
     base, head = (envelope.get(arm, "") for arm in ARMS)
+    policy = envelope.get("policy", "")
+    if not isinstance(policy, str) or (policy and (
+            doctor or normalize or timeline or graph or report_version != 2)):
+        raise InvalidInput("--policy requires a version 2 comparison or --runs")
+    limits = policy_limits(load_json(read_file(policy))) if policy else None
     runs = envelope.get("runs", "")
     if not isinstance(runs, str):
         raise InvalidInput("--runs requires a manifest path")
@@ -974,7 +1010,10 @@ def walk(envelope):
         if (input_format != "jsonl" or report_version != 2 or base or head or shards
                 or doctor or normalize or timeline or graph or profile_pair or rank_by):
             raise InvalidInput("--runs requires a standalone normalized JSONL manifest")
-        return run_comparison(runs)
+        report = run_comparison(runs)
+        if limits:
+            report["policy"] = evaluate_policy(report, limits)
+        return report
     mapping = read_otlp_map(otlp_map) if otlp_map else DEFAULT_OTLP_MAP
 
     selected = 0
@@ -1021,6 +1060,8 @@ def walk(envelope):
     sources = ((arm, read(path)) for arm, path in zip(ARMS, (base, head)))
     report = compare(validate_rows(sources, report_version, shards=shards),
                      report_version, min_latency_ms * 10**6)
+    if limits:
+        report["policy"] = evaluate_policy(report, limits)
     if rank_by:
         report["ranking"] = rank_increases(report["groups"], rank_by)
     if profile_pair:

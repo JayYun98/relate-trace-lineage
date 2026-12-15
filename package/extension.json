@@ -17,6 +17,7 @@
     {"kind": "boolean", "name": "doctor", "default": false},
     {"kind": "boolean", "name": "shards", "default": false},
     {"kind": "string", "name": "runs", "default": ""},
+    {"kind": "string", "name": "policy", "default": ""},
     {"kind": "boolean", "name": "graph", "default": false},
     {"kind": "string", "name": "graph-case", "default": ""}
   ],
