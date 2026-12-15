@@ -1,29 +1,104 @@
 # Relate Trace Lineage
 
-Compare two agent runs and find which database calls retried, slowed
-down, failed more often, or did more database work. Trace Lineage is a
-third-party Relate command extension. It reads local files, prints a JSON
-report by default, and does not query or modify the database.
+**Find the database calls that slowed down, retried, or did more work between agent runs.**
 
-## Install
+Compare two runs of the same workload. Trace Lineage matches tool calls,
+shows changes in retries, failures, timing, cache misses, and database reads,
+and links each comparison to the underlying spans. You can attach saved
+Relate `PROFILE` plans to investigate a query further.
 
-You need the Relate CLI (tested with v1.6.0) and Python 3 on `PATH`.
+Trace Lineage is a third-party [Relate command extension](https://relatedb.ai/docs/reference/cli/extension/).
+It reads local JSONL or OpenTelemetry (OTLP) JSON files and returns JSON.
+Analysis requires no tracing server and does not query or modify your database.
+
+[Quickstart](#quickstart) · [Development tools](#development-tools) · [Agent setup](#agent-setup) · [Playground](#visualize-a-comparison-in-relate-playground)
+
+## Why did the lookup spend 14 ms more in database attempts?
+
+In the [sample traces](tests/fixtures/v02), the agent calls `lookup` for
+`case-a`. The baseline succeeds on its first attempt. In the candidate,
+the first attempt fails and the next one succeeds.
+
+| Evidence for `item.lookup` | Baseline | Candidate | Change |
+| --- | ---: | ---: | ---: |
+| DB attempts | 1 | 2 | +1 |
+| Failed attempts | 0 | 1 | +1 |
+| Plan cache misses | 0 | 1 | +1 |
+| Sum of attempt durations | 8 ms | 22 ms | +14 ms |
+| Database reads | Unknown | Unknown | Unknown |
+
+A separate `PROFILE` replay shows a change from `NodeByLabelScan` to
+`NodeIndexSeek`. The trace still shows more time spent in DB attempts.
+Start with the failed span and its retry. The replay alone cannot explain
+the delay or fill in the missing read counts.
+
+```mermaid
+flowchart TD
+    A["Baseline and candidate traces"] --> B["Match tool calls by case and query shape"]
+    B --> C["Inspect database attempts"]
+    C --> D["Retries and failures"]
+    C --> E["Plan cache and engine timings"]
+    C --> F["Measured database reads"]
+    D --> G["Compare changes with span evidence"]
+    E --> G
+    F --> G
+    P["Saved PROFILE replays"] -.->|Optional plan comparison| G
+    G --> H["Choose a call to investigate"]
+    G --> I["Check CI limits in the development build"]
+```
+
+## Quickstart
+
+You need Python 3 and a Relate CLI build with extension support (tested
+with v1.6.0). To reproduce the example with the [v0.2.1 release](https://github.com/JayYun98/relate-trace-lineage/releases/tag/v0.2.1):
 
 ```sh
 relate extension install trace-lineage --github JayYun98/relate-trace-lineage@v0.2.1
 relate extension list
+
+git clone --branch v0.2.1 https://github.com/JayYun98/relate-trace-lineage.git
+cd relate-trace-lineage
 ```
 
-If Relate already has a GitHub pin for an older release, review the new tag and
-[approve the new pin](https://relatedb.ai/docs/reference/cli/extension/).
-Use `--re-approve` on the install command to accept the new release or
-`--approve <full-commit-sha>` to require the commit you reviewed.
+If you already have a checkout, run the following command from its root.
+The fixtures include both traces and the saved plans, so you can try it
+without a live database.
 
-### Try the development commands
+```sh
+relate run trace-lineage --database :memory: --input-format otlp-json \
+  --base tests/fixtures/v02/otel-base.json \
+  --head tests/fixtures/v02/otel-head.json \
+  --profile-pair tests/fixtures/v02/profile-pair.json
+```
 
-From this checkout, use a temporary configuration to install the local
-package and its matching commands. The published v0.2.1 package does not
-include the development features.
+Read `groups[0].deltas` for changes (candidate minus baseline) and
+`profile.tree_diff` for replay evidence. Durations in JSON are nanoseconds:
+`14000000` is 14 ms.
+
+If Relate already pins an older release, [review the new pin](https://relatedb.ai/docs/reference/cli/extension/).
+Use `--approve <full-commit-sha>` to require the commit you reviewed or
+`--re-approve` to accept the new release.
+
+### Use your own traces
+
+Record one span per database attempt. Use stable labels for the case,
+tool call, and query shape, and keep the attempt number separate.
+For OTLP, mark the selected spans with `trace_lineage.role=db.attempt`.
+See the [capture recipe and field types](skills/relate-trace-lineage/references/tools.md#capture-a-run).
+
+- **Compare normalized JSONL:** pass `--base before.jsonl --head after.jsonl`.
+  Add `--report-version 1` for the legacy JSONL report.
+- **Extract marked attempts:** use `--normalize --input-format otlp-json --base run.json`.
+  The output excludes raw query text, parameters, status messages, and result rows.
+  Use non-sensitive labels. JSON reports retain trace and span IDs for investigation.
+- **Inspect a plan:** [attach a saved PROFILE pair](skills/relate-trace-lineage/references/tools.md#attach-a-profile-pair)
+  for a matched group. Keep the replay inputs and graph data comparable.
+
+## Development tools
+
+The following examples use **v0.3.0-dev.1**. From the development checkout,
+install the local package in a temporary configuration in a separate shell.
+The v0.2.1 checkout above contains the released commands only.
 
 ```sh
 export XDG_CONFIG_HOME="$(mktemp -d)"
@@ -31,75 +106,89 @@ relate extension install trace-lineage --from "$PWD/package"
 relate run trace-lineage --help
 ```
 
-## Try it
+### Which call should I investigate first?
 
 ```sh
-git clone --branch v0.2.1 https://github.com/JayYun98/relate-trace-lineage.git
-cd relate-trace-lineage
-
-relate run trace-lineage --database :memory: --input-format otlp-json \
-  --base tests/fixtures/v02/otel-base.json \
-  --head tests/fixtures/v02/otel-head.json \
-  --profile-pair tests/fixtures/v02/profile-pair.json
+relate run trace-lineage --database :memory: --rank-by db_reads \
+  --base tests/fixtures/synthetic-base.jsonl \
+  --head tests/fixtures/synthetic-head.jsonl
 ```
 
-In development builds, set a stable `call_slot` for repeated tool calls with
-the same name so the report shows which call changed. See
-[how to label repeated calls](skills/relate-trace-lineage/references/tools.md#distinguish-calls-that-share-a-name).
+The example ranks `case-a` (+10 reads) ahead of `case-b` (+9). The latter
+used more reads without retrying. Five groups had no match and one had
+incomplete measurements. Follow `ranking.items[].group_index` into `groups`
+to find the spans. Check `ranking.excluded` to see what the ranking left out.
 
-The example finds one more attempt, failure, and plan cache miss. The
-sum of attempt durations grows from 8 to 22 ms. DB reads are unknown.
-The attached PROFILE files show a label scan replaced by an index seek.
-They came from a separate replay of the same synthetic lookup before and
-after creating an index; they do not add DB read counts to the traces.
+### How much time did parallel calls take?
 
-## Tools and agent setup
+Two 10 ms attempts that overlap for 5 ms contribute 20 ms of summed
+duration but cover only 15 ms of elapsed time.
 
-| Capability | Entry point |
+```text
+Tool A  |██████████     |
+Tool B  |     ██████████|
+        0    5    10   15 ms
+```
+
+Use the original OTLP export for timing. Normalized JSONL omits timestamps.
+
+```sh
+relate run trace-lineage --database :memory: --timeline --input-format otlp-json \
+  --base tests/fixtures/v02/otel-base.json --head tests/fixtures/v02/otel-head.json
+```
+
+In the retry example, the candidate has a 4 ms failed attempt, a 26 ms
+gap, and an 18 ms successful attempt. The two spans cover **22 ms of a
+48 ms window**. The gap tells you when no DB attempt was observed. Check
+the parent trace to find out what the agent was doing then.
+
+### Command guide
+
+| Task | Flag or input |
 | --- | --- |
-| Diagnose local inputs (development build) | Add `--doctor` with `--base` and optional `--head` |
-| Compare sanitized JSONL or OTLP JSON | `relate run trace-lineage --base ... --head ...` |
-| [Inspect overlapping DB attempts](skills/relate-trace-lineage/references/tools.md#inspect-an-attempt-timeline) (development build) | `--timeline --input-format otlp-json --base run.json` |
-| [Find the largest increases](skills/relate-trace-lineage/references/tools.md#rank-increases) (development build) | Add `--rank-by db_reads` or `--rank-by duration_ns` |
-| Connect existing OTLP metadata (development build) | Add `--otlp-map map.json` to an OTLP command |
-| Convert marked OTLP spans into sanitized attempt records | `relate run trace-lineage --normalize --input-format otlp-json --base ...` |
-| Attach two saved PROFILE plans to a paired query | Add `--profile-pair pair.json` to a comparison |
-| Keep the v0.1 JSON report schema | Add `--report-version 1` when comparing JSONL |
-| [Combine files from one run](skills/relate-trace-lineage/references/tools.md#combine-split-exports) (development build) | `--shards --base before.json --head after.json` |
-| [Check repeatability](skills/relate-trace-lineage/references/tools.md#compare-repeated-runs) (development build) | `--runs pairs.json` |
-| [Apply CI limits](skills/relate-trace-lineage/references/tools.md#check-regression-limits) (development build) | `--policy limits.json` |
-| [Compare multiple PROFILE replays](skills/relate-trace-lineage/references/tools.md#attach-several-replay-plans) (development build) | `--profile-pair plans.json` |
-| [Find failure and recovery boundaries](skills/relate-trace-lineage/references/tools.md#locate-a-regression) (development build) | `--history --runs pairs.json --policy limits.json` |
-| Explore a comparison in Relate Playground | Add `--graph` and save the Cypher output |
+| [Check pairing and missing measurements](skills/relate-trace-lineage/references/tools.md#diagnose-local-inputs) | `--doctor` |
+| [Distinguish calls with the same name](skills/relate-trace-lineage/references/tools.md#distinguish-calls-that-share-a-name) | Stable `call_slot` per workload step |
+| [Map custom OTLP attributes](skills/relate-trace-lineage/references/tools.md#map-existing-otlp-exports) | `--otlp-map map.json` |
+| [Rank measured increases](skills/relate-trace-lineage/references/tools.md#rank-increases) | `--rank-by db_reads` or `--rank-by duration_ns` |
+| [Inspect gaps and overlap](skills/relate-trace-lineage/references/tools.md#inspect-an-attempt-timeline) | `--timeline` |
+| [Combine files from one run](skills/relate-trace-lineage/references/tools.md#combine-split-exports) | `--shards` |
+| [Compare independent repetitions](skills/relate-trace-lineage/references/tools.md#compare-repeated-runs) | `--runs pairs.json` |
+| [Enforce regression limits in CI](skills/relate-trace-lineage/references/tools.md#check-regression-limits) | `--policy limits.json` and [the CI script](scripts/check_policy.py) |
+| [Attach multiple replay plans](skills/relate-trace-lineage/references/tools.md#attach-several-replay-plans) | `--profile-pair plans.json` |
+| [Find the first observed failure and recovery](skills/relate-trace-lineage/references/tools.md#locate-a-regression) | `--history --runs pairs.json --policy limits.json` |
 
-The [tool reference and how-to](skills/relate-trace-lineage/references/tools.md)
-describe capture, input tags, replay, and report interpretation.
+A missing value stays unknown. With CI limits, a measured violation fails
+the check. If no limit was exceeded but required evidence is missing, the
+verdict is `inconclusive`. See the [tool reference](skills/relate-trace-lineage/references/tools.md)
+for input limits, report formats, and examples.
 
-To make the workflow discoverable by Codex, install the
-[agent skill](skills/relate-trace-lineage/SKILL.md) from your agent project's
-root:
+## Agent setup
+
+The extension runs the analysis. The [agent skill](skills/relate-trace-lineage/SKILL.md)
+helps a coding agent select commands and interpret the results. To use
+the released skill with Codex, run this from your agent project's root:
 
 ```sh
 gh skill install JayYun98/relate-trace-lineage relate-trace-lineage \
   --pin v0.2.1 --agent codex --scope project
 ```
 
-Choose a different `--agent` for other supported agents. If your GitHub
-CLI has no `gh skill` command, copy the whole `skills/relate-trace-lineage`
-folder from the tagged checkout into the agent's skills directory
-(`.agents/skills/` for a Codex project).
+For the development commands, copy the entire `skills/relate-trace-lineage`
+directory from this checkout into your project's `.agents/skills/` directory.
+Use the matching local extension in the agent's shell.
 
-Ask the agent to compare two run exports using Trace Lineage. The skill
-guides it to the correct command and to install the Relate package on
-demand when allowed. The skill and Relate executable are installed
-separately. The agent invokes the tools through its shell.
+Try asking your agent:
+
+> Compare `before.jsonl` and `after.jsonl`. Which lookup added the most DB
+> reads? Show both totals, cite the spans, and tell me which calls you
+> couldn't compare.
 
 ## Visualize a comparison in Relate Playground
 
 Try the [ready-to-paste Cypher example](examples/playground/lineage.cypher)
 in [Relate Playground](https://relatedb.ai/playground/), or see the
 [screenshot](examples/playground/lineage.png). To generate the same Cypher,
-run this in the tagged checkout after installation:
+run this from the checkout root after installation:
 
 ```sh
 relate run trace-lineage --database :memory: \
@@ -116,6 +205,23 @@ query creates nodes in the browser's sandbox each time it runs.
 
 The [graph reference](skills/relate-trace-lineage/references/tools.md#visualize-a-comparison)
 describes case filtering, the graph properties, and what goes into the export.
+
+## Roadmap: closing the optimization loop
+
+Trace Lineage can compare runs and check DB regression limits. The proposed
+workflow below adds automated capture, code changes, and independent quality
+checks. Today, your application or evaluation harness handles those steps.
+
+```mermaid
+flowchart TD
+    A["Capture a baseline and a candidate"] --> B["Compare calls and rank increases"]
+    B --> C["Inspect spans and replay plans"]
+    C --> D["Propose one change"]
+    D --> E["Apply it and rerun the same workload"]
+    E --> F{"Do performance and quality checks pass?"}
+    F -->|Yes| G["Review the change for adoption"]
+    F -->|No| C
+```
 
 ## Develop the package
 
