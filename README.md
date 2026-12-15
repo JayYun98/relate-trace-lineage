@@ -54,6 +54,7 @@ after creating an index; they do not add DB read counts to the traces.
 | Attach two saved PROFILE plans to a paired query | Add `--profile-pair pair.json` to a comparison |
 | Keep the v0.1 JSON report schema | Add `--report-version 1` when comparing JSONL |
 | [Combine files from one run](skills/relate-trace-lineage/references/tools.md#combine-split-exports) (development build) | `--shards --base before.json --head after.json` |
+| [Check repeatability](skills/relate-trace-lineage/references/tools.md#compare-repeated-runs) (development build) | `--runs pairs.json` |
 | Explore a comparison in Relate Playground | Add `--graph` and save the Cypher output |
 
 The [tool reference and how-to](skills/relate-trace-lineage/references/tools.md)

@@ -712,6 +712,84 @@ def input_parts(path, shards):
             yield part
 
 
+def read_runs(path):
+    spec = load_json(read_file(path))
+    if not isinstance(spec, dict) or set(spec) != {"runs"}:
+        raise InvalidInput("expected a runs manifest")
+    runs = spec["runs"]
+    if not isinstance(runs, list) or not 2 <= len(runs) <= 32:
+        raise InvalidInput("expected 2 to 32 run pairs")
+    ids, traces, indexed = [], set(), []
+    size = count = 0
+    with manifest_files(path, "runs") as opener:
+        for run in runs:
+            if not isinstance(run, dict) or set(run) != {"id", "base", "head"}:
+                raise InvalidInput("each run requires id, base and head")
+            run_id = run["id"]
+            if not isinstance(run_id, str) or not re.fullmatch(IDENTIFIERS["case"], run_id):
+                raise InvalidInput("invalid run ID")
+            if run_id in ids:
+                raise InvalidInput("duplicate run ID")
+            ids.append(run_id)
+            sources = []
+            for arm in ARMS:
+                name = run[arm]
+                if not isinstance(name, str) or not name:
+                    raise InvalidInput("expected a relative run file path")
+                data = read_file(name, opener)
+                size += len(data)
+                if size > 2 * MAX_INPUT_BYTES:
+                    raise InvalidInput("combined runs size exceeds 8 MiB")
+                sources.append((arm, read_jsonl(data)))
+            rows = list(validate_rows(sources, 2))
+            count += len(rows)
+            if count > MAX_ROWS:
+                raise InvalidInput("runs exceed the combined row limit")
+            current = {row["trace_id"] for _, row in rows}
+            if traces & current:
+                raise InvalidInput("trace reused across run pairs")
+            traces.update(current)
+            groups = compare(rows, 2, 0)["groups"]
+            indexed.append({
+                (g["case_id"], g["tool_call"], g.get("call_slot", ""), g["query_shape"]): g
+                for g in groups
+            })
+    return ids, indexed
+
+
+def run_comparison(path):
+    ids, runs = read_runs(path)
+    results = []
+    keys = set().union(*runs)
+    if len(keys) * len(ids) > 50000:
+        raise InvalidInput("too many group/run combinations; reduce the input selection")
+    for key in sorted(keys):
+        samples = []
+        for run_id, run in zip(ids, runs):
+            group = run.get(key)
+            samples.append({
+                "run_id": run_id,
+                "status": group["status"] if group else "absent",
+                "deltas": group["deltas"] if group else None,
+            })
+        metrics = {}
+        for field in RANK_METRICS:
+            values = [s["deltas"][field] for s in samples
+                      if s["deltas"] is not None and s["deltas"][field] is not None]
+            increases = sum(value > 0 for value in values)
+            metrics[field] = {
+                "measured": len(values), "increased": increases,
+                "increase_fraction": increases / len(values) if values else None,
+            }
+        case, tool, slot, shape = key
+        result = {"case_id": case, "tool_call": tool, "query_shape": shape,
+                  "samples": samples, "metrics": metrics}
+        if slot:
+            result["call_slot"] = slot
+        results.append(result)
+    return {"mode": "runs", "schema_version": 1, "run_ids": ids, "groups": results}
+
+
 def profile_diff(path, groups):
     pair = load_json(read_file(path))
     if not isinstance(pair, dict):
@@ -889,6 +967,14 @@ def walk(envelope):
     if any(not isinstance(envelope.get(arm, ""), str) for arm in ARMS):
         raise InvalidInput("--base and --head must be file paths")
     base, head = (envelope.get(arm, "") for arm in ARMS)
+    runs = envelope.get("runs", "")
+    if not isinstance(runs, str):
+        raise InvalidInput("--runs requires a manifest path")
+    if runs:
+        if (input_format != "jsonl" or report_version != 2 or base or head or shards
+                or doctor or normalize or timeline or graph or profile_pair or rank_by):
+            raise InvalidInput("--runs requires a standalone normalized JSONL manifest")
+        return run_comparison(runs)
     mapping = read_otlp_map(otlp_map) if otlp_map else DEFAULT_OTLP_MAP
 
     selected = 0

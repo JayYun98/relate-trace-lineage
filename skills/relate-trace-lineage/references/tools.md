@@ -21,6 +21,7 @@ Use the explicit input format when reading OTLP.
 | Inspect overlapping attempts (development build) | `--timeline --input-format otlp-json --base run.json`, optionally `--head other.json` |
 | Rank increases (development build) | Add `--rank-by db_reads` to a version 2 JSON comparison |
 | Combine files from one run (development build) | `--shards --base before.json --head after.json` |
+| Check repeatability (development build) | `--runs pairs.json` |
 | Tune latency reporting | Add `--min-latency-ms N` (default 5; integer) |
 | Export a Playground graph (v0.2.1+) | Add `--graph`; optionally add `--graph-case CASE` |
 
@@ -252,6 +253,25 @@ The 5,000 selected attempts limit applies across runs before deduplication.
 The same trace and span IDs count once when their comparison metadata
 and OTLP timestamps agree. A conflict stops comparison. Distinct attempts
 still require distinct span IDs and ordinals. Use one run per manifest.
+
+## Compare repeated runs
+
+Use a separate baseline and candidate for every repetition. Supply a JSON
+manifest of 2–32 pairs in observation order. Paths are relative to the
+manifest directory. Use normalized JSONL (at most 8 MiB and 5,000 attempts
+combined, up to 50,000 group/run combinations). Reusing a trace across pairs or repeating a run ID is rejected.
+
+```json
+{"runs":[{"id":"r1","base":"b1.jsonl","head":"h1.jsonl"},
+         {"id":"r2","base":"b2.jsonl","head":"h2.jsonl"}]}
+```
+
+In each group, read `samples` in manifest order. A paired sample may
+lack a particular measurement. A group present in neither file for a
+repetition is `absent`; one-sided groups are `base_only` or `head_only`.
+For each metric, `increase_fraction` uses only measured pairs. Report
+both increased/measured and measured/total. No measurements means a null
+fraction. These are observed counts, not statistical significance.
 
 ## Visualize a comparison
 

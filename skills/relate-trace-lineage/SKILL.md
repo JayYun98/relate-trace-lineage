@@ -43,6 +43,8 @@ license: Apache-2.0
 
 **Split files:** [Combine exports](references/tools.md#combine-split-exports) only when they belong to the same run.
 
+**Repeatability:** [Compare independent pairs](references/tools.md#compare-repeated-runs) and report measurement coverage with the increase frequency.
+
 **Visualization:** Follow [Visualize a comparison](references/tools.md#visualize-a-comparison)
 when the user asks to see the graph. Check `relate run trace-lineage --help`
 for `--graph` when using an older installation.
