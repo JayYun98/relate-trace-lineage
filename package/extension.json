@@ -1,7 +1,7 @@
 {
   "kind": "command",
   "name": "trace-lineage",
-  "version": "0.3.0-dev.1",
+  "version": "0.3.0-dev.2",
   "protocol": "2025-06-18",
   "flags": [
     {"kind": "string", "name": "base", "default": ""},
@@ -12,6 +12,8 @@
     {"kind": "integer", "name": "min-latency-ms", "default": 5},
     {"kind": "string", "name": "rank-by", "default": ""},
     {"kind": "string", "name": "profile-pair", "default": ""},
+    {"kind": "boolean", "name": "diagnose", "default": false},
+    {"kind": "string", "name": "outcomes", "default": ""},
     {"kind": "boolean", "name": "normalize", "default": false},
     {"kind": "boolean", "name": "timeline", "default": false},
     {"kind": "boolean", "name": "doctor", "default": false},

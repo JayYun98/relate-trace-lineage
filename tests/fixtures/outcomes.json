@@ -1,0 +1,9 @@
+{
+  "quality_metric": "answer_score",
+  "base": [
+    {"case": "case-a", "trace_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "input_tokens": 820, "output_tokens": 110, "cost_usd_micros": 1250, "quality_bps": 9500}
+  ],
+  "head": [
+    {"case": "case-a", "trace_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "input_tokens": 930, "output_tokens": 160, "cost_usd_micros": 1700, "quality_bps": 9000}
+  ]
+}

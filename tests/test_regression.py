@@ -66,3 +66,60 @@ class RegressionTests(unittest.TestCase):
                     {**node, "Node Type": "private"}, {**node, "Plans": "oops"}):
             with self.assertRaises(EXT["InvalidInput"]):
                 self.plan("postgresql", [{"Plan": node}], [{"Plan": bad}])
+
+    def test_case_outcomes_pair_by_trace_once_and_count_missing(self):
+        before = {"case": "case-a", "trace_id": "a"*32, "input_tokens": 100,
+                  "output_tokens": 50, "quality_bps": 10000}
+        after = {"case": "case-a", "trace_id": "b"*32, "input_tokens": 80,
+                 "output_tokens": 55, "cost_usd_micros": 5, "quality_bps": 5000}
+        spec = {"quality_metric": "exact_match", "base": [before], "head": [after]}
+        path = self.save("usage", spec)
+        flags = {**FLAGS, "outcomes": path, "diagnose": True}
+        report = EXT["walk"](flags)
+        case, = report["outcomes"]["cases"]
+        self.assertEqual(case["deltas"], {"input_tokens": -20, "output_tokens": 5,
+                                         "quality_bps": -5000, "cost_usd_micros": None})
+        self.assertEqual(case["worse"], ["output_tokens", "quality_bps"])
+        self.assertEqual(report["outcomes"]["summary"]["input_tokens"]["head"], 80)
+        self.assertEqual(report["outcomes"]["summary"]["cost_usd_micros"]["measured_pairs"], 0)
+        self.save("usage", {**spec, "head": []})
+        case, = EXT["walk"](flags)["outcomes"]["cases"]
+        self.assertIsNone(case["head"])
+        self.assertFalse(case["worse"])
+        for change in ({"trace_id": "a"*32}, {"quality_bps": 10001}, {"input_tokens": True},
+                       {"cost_usd_micros": -1}, {"prompt": "private"}, {"case":"case-b"}):
+            self.save("usage", {**spec, "head": [{**after, **change}]})
+            with self.assertRaises(EXT["InvalidInput"]):
+                EXT["walk"](flags)
+        self.save("usage", {**spec, "base": [before, before]})
+        with self.assertRaises(EXT["InvalidInput"]):
+            EXT["walk"](flags)
+
+    def test_diagnosis_separates_observations_replay_and_unknowns(self):
+        pair = {"profile-pair": str(V02 / "profile-pair.json")}
+        old = EXT["walk"]({**FLAGS, **pair})
+        report = EXT["walk"]({**FLAGS, **pair, "diagnose": True})
+        diagnosis = report.pop("diagnosis")
+        self.assertEqual(report, old)
+        item, = diagnosis["items"]
+        self.assertEqual(item["group_index"], 0)
+        self.assertIn("db_reads", item["unmeasured"])
+        self.assertIn("attempts_and_failures", item["checks"])
+        self.assertIn("cache_miss", item["checks"])
+        self.assertIn("plan_change", item["checks"])
+        self.assertNotIn("more_reads", item["checks"])
+        self.assertEqual(item["largest_phase_increase"], "execute_ns")
+        self.assertTrue(all(diagnosis["guidance"][key] for key in item["checks"]))
+        for mode in ({"graph": True}, {"doctor": True}, {"timeline": True},
+                     {"report-version": 1}, {"diagnose": 1}):
+            with self.assertRaises(EXT["InvalidInput"]):
+                EXT["walk"]({**FLAGS, "diagnose": True, **mode})
+        report = EXT["walk"]({"base": str(FIXTURES / "synthetic-base.jsonl"),
+                              "head": str(FIXTURES / "synthetic-head.jsonl"), "diagnose": True})
+        diagnosis = report["diagnosis"]
+        self.assertEqual(diagnosis["unmatched"], 5)
+        for item in diagnosis["items"]:
+            group = report["groups"][item["group_index"]]
+            self.assertEqual(group["status"], "paired")
+            if group["case_id"] == "case-b":
+                self.assertEqual(item["checks"], ["more_reads"])

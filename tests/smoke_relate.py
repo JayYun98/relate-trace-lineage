@@ -174,6 +174,16 @@ def run_smoke(binary, github):
         print("OTLP compare and real PROFILE evidence match; existing store unchanged")
 
         if not github:
+            enriched = trace("--input-format", "otlp-json", "--base", base, "--head", head,
+                             "--diagnose", "--outcomes", FIXTURES / "outcomes.json",
+                             "--profile-pair", V02 / "profile-pair.json")
+            item, = enriched["diagnosis"]["items"]
+            assert item["group_index"] == 0 and "attempts_and_failures" in item["checks"]
+            assert item["largest_phase_increase"] == "execute_ns"
+            assert enriched["outcomes"]["summary"]["cost_usd_micros"]["delta"] == 450
+            assert enriched["outcomes"]["summary"]["quality_bps"]["delta"] == -500
+            assert enriched["groups"] == report["groups"]
+            print("diagnosis connects failed attempts, phase increases and per-case outcomes")
             smoke_doctor(trace, scratch, base, head)
             smoke_call_slots(cli, trace, scratch)
             smoke_otlp_map(trace, scratch)

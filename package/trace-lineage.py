@@ -15,7 +15,7 @@ import sys
 
 PROTOCOL_VERSION = "2025-06-18"
 NAME = "trace-lineage"
-VERSION = "0.3.0-dev.1"
+VERSION = "0.3.0-dev.2"
 ARMS = ("base", "head")
 MAX_INPUT_BYTES = 4 * 1024**2
 MAX_ROWS = 5000
@@ -1007,6 +1007,131 @@ def profile_diff(pair, groups, opener):
     return {**identity, "tree_diff": {"same_tree": same_tree, "operators": operators}}
 
 
+OUTCOME_LIMITS = {"input_tokens": MAX_COUNTER, "output_tokens": MAX_COUNTER,
+                  "cost_usd_micros": MAX_COUNTER, "quality_bps": 10_000}
+
+
+def compare_outcomes(groups, spec):
+    if (not isinstance(spec, dict) or set(spec) - {"base", "head", "quality_metric"}
+            or any(not isinstance(spec.get(arm), list) for arm in ARMS)):
+        raise InvalidInput("expected base and head outcome lists")
+    if "quality_metric" in spec:
+        identifier("case", spec["quality_metric"])
+    traces = {(arm, group["case_id"]): group[arm]["trace_id"]
+              for group in groups for arm in ARMS if group[arm]}
+    measurements = {}
+    for arm in ARMS:
+        for row in spec[arm]:
+            if not isinstance(row, dict) or set(row) - {"case", "trace_id", *OUTCOME_LIMITS}:
+                raise InvalidInput("unexpected outcome fields")
+            key = arm, identifier("case", row.get("case"))
+            trace = identifier("trace_id", row.get("trace_id"))
+            if key in measurements or traces.get(key) != trace:
+                raise InvalidInput("duplicate outcome or no matching case and trace in this arm")
+            values = {name: None if row.get(name) is None else uint(row[name], limit, name)
+                      for name, limit in OUTCOME_LIMITS.items()}
+            if not any(value is not None for value in values.values()):
+                raise InvalidInput("expected a measured outcome")
+            if values["quality_bps"] is not None and "quality_metric" not in spec:
+                raise InvalidInput("quality_bps requires a common quality_metric")
+            measurements[key] = values
+    if not measurements:
+        raise InvalidInput("expected at least one outcome")
+
+    cases = []
+    for case in sorted({case for _, case in traces}):
+        base, head = (measurements.get((arm, case)) for arm in ARMS)
+        deltas = {name: total_delta(base, head, name) for name in OUTCOME_LIMITS}
+        worse = [key for key, delta in deltas.items() if delta is not None
+                 and (delta < 0 if key == "quality_bps" else delta > 0)]
+        cases.append({"case_id": case, "base": base, "head": head,
+                      "deltas": deltas, "worse": worse})
+
+    summary = {}
+    for name in OUTCOME_LIMITS:
+        measured = [case for case in cases if case["deltas"][name] is not None]
+        quality = name == "quality_bps"
+        result = {"measured_pairs": len(measured), "aggregation": "mean" if quality else "sum"}
+        for source, target in (("base", "base"), ("head", "head"), ("deltas", "delta")):
+            total = sum(case[source][name] for case in measured)
+            if quality and measured:
+                total = round(total / len(measured), 3)
+            result[target] = total if measured else None
+        summary[name] = result
+    return {"quality_metric": spec.get("quality_metric"), "cases": cases, "summary": summary}
+
+
+GUIDANCE = {
+    "attempts_and_failures": "Check the failed attempts and retry order. Validate inputs and retry only transient errors.",
+    "failures": "Inspect the failing span and its parent for errors or timeouts.",
+    "attempts": "Check retry limits and repeated tool invocations. Separate distinct calls with call slots.",
+    "more_reads": "Hold parameters and data fixed. Compare access paths and rows visited in a saved plan.",
+    "scan_change": "A scan appeared in the replay. Check predicate selectivity and index eligibility on the same data.",
+    "plan_change": "Compare the changed replay operators on identical inputs. Verify output equivalence separately.",
+    "cache_miss": "Compare warm runs with stable parameters. Check plan reuse and query shape churn.",
+    "parse_ns": "Check statement size and whether repeated parsing can be avoided.",
+    "plan_ns": "Inspect plan reuse and planning time with the same inputs.",
+    "execute_ns": "Inspect execution operators, reads and selectivity on comparable data.",
+    "duration": "Check the parent timeline for waits, client overhead and overlap. Attempt sums are not wall time.",
+}
+
+
+def replay_check(profile):
+    tree = profile["tree_diff"]
+    if tree["same_tree"]:
+        return None
+    scans = {"Seq Scan", "Scan", "NodeByLabelScan", "AllNodesScan"}
+    for pair in tree["operators"]:
+        if ((pair["head"] or {}).get("operator_type") in scans
+                and (pair["base"] or {}).get("operator_type") not in scans):
+            return "scan_change"
+    return "plan_change"
+
+
+def diagnose(report):
+    profiles = [report["profile"]] if "profile" in report else report.get("profiles", [])
+    items = []
+    unmatched = 0
+    for index, group in enumerate(report["groups"]):
+        if group["status"] != "paired":
+            unmatched += 1
+            continue
+        signals = group["signals"]
+        delta = group["deltas"]
+        checks = []
+        if "failures_up" in signals:
+            checks.append("attempts_and_failures" if "attempts_up" in signals else "failures")
+        elif "attempts_up" in signals:
+            checks.append("attempts")
+        if "db_reads_up" in signals:
+            checks.append("more_reads")
+        profile = next((p for p in profiles if same_group(p, group)), None)
+        replay = replay_check(profile) if profile else None
+        if replay:
+            checks.append(replay)
+        if "plan_cache_misses_up" in signals:
+            checks.append("cache_miss")
+        phase = None
+        if "duration_up" in signals:
+            increases = [key for key in TIMINGS[1:] if (delta[key] or 0) > 0]
+            phase = max(increases, key=delta.get, default=None)
+            checks.append(phase or "duration")
+        if checks:
+            items.append({"group_index": index, "checks": checks,
+                          "largest_phase_increase": phase,
+                          "unmeasured": [name for name, value in delta.items() if value is None]})
+
+    def priority(item):
+        group = report["groups"][item["group_index"]]
+        delta = group["deltas"]
+        return ("failures_up" in group["signals"], "duration_up" in group["signals"],
+                max(delta["duration_ns"] or 0, 0), max(delta["db_reads"] or 0, 0))
+
+    items.sort(key=priority, reverse=True)
+    return {"items": items, "unmatched": unmatched,
+            "guidance": {key: GUIDANCE[key] for item in items for key in item["checks"]}}
+
+
 def cypher_literal(value):
     if isinstance(value, dict):
         return "{" + ", ".join(f"{key}: {cypher_literal(item)}" for key, item in value.items()) + "}"
@@ -1171,6 +1296,13 @@ def walk(envelope):
     history = envelope.get("history", False)
     if type(history) is not bool or (history and (not runs or not limits)):
         raise InvalidInput("--history requires --runs and --policy")
+    outcomes = envelope.get("outcomes", "")
+    diagnosis = envelope.get("diagnose", False)
+    if not isinstance(outcomes, str) or type(diagnosis) is not bool:
+        raise InvalidInput("expected --outcomes path or --diagnose flag")
+    if (outcomes or diagnosis) and (
+            runs or doctor or normalize or timeline or graph or report_version != 2):
+        raise InvalidInput("--outcomes and --diagnose require a version 2 JSON comparison")
     if runs:
         if (input_format != "jsonl" or report_version != 2 or base or head or shards
                 or doctor or normalize or timeline or graph or profile_pair or rank_by):
@@ -1233,6 +1365,10 @@ def walk(envelope):
         report["ranking"] = rank_increases(report["groups"], rank_by)
     if profile_pair:
         attach_profiles(report, profile_pair)
+    if outcomes:
+        report["outcomes"] = compare_outcomes(report["groups"], load_json(read_file(outcomes)))
+    if diagnosis:
+        report["diagnosis"] = diagnose(report)
     return graph_cypher(report, graph_case) if graph else report
 
 
