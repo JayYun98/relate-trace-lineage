@@ -47,6 +47,7 @@ after creating an index; they do not add DB read counts to the traces.
 | --- | --- |
 | Diagnose local inputs (development build) | Add `--doctor` with `--base` and optional `--head` |
 | Compare sanitized JSONL or OTLP JSON | `relate run trace-lineage --base ... --head ...` |
+| [Find the largest increases](skills/relate-trace-lineage/references/tools.md#rank-increases) (development build) | Add `--rank-by db_reads` or `--rank-by duration_ns` |
 | Connect existing OTLP metadata (development build) | Add `--otlp-map map.json` to an OTLP command |
 | Convert marked OTLP spans into sanitized attempt records | `relate run trace-lineage --normalize --input-format otlp-json --base ...` |
 | Attach two saved PROFILE plans to a paired query | Add `--profile-pair pair.json` to a comparison |

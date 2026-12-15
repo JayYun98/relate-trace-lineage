@@ -28,10 +28,13 @@ license: Apache-2.0
    Run the matching command in [Tools and how-to](references/tools.md#tool-list)
    with `--database :memory:`. Confirm a version 2 JSON report for a normal
    comparison. For saved PROFILE evidence, use the paired-plan recipe.
-4. Report the case, tool call, query shape, and call slot if present. If an
+4. To find the largest increases, check `relate run trace-lineage --help`
+   for `--rank-by`. [Rank the requested metric](references/tools.md#rank-increases)
+   and follow each index to its group's spans. State how many groups were
+   unmatched or lacked measurements before drawing conclusions.
+5. Report the case, tool call, query shape, and call slot if present. If an
    export contains repeated calls with one name, use [stable call slots](references/tools.md#distinguish-calls-that-share-a-name).
-   Show retry,
-   failure, latency, cache, and measured DB work changes separately. Call
+   Show retry, failure, latency, cache, and measured DB work changes separately. Call
    missing data unknown. Report PROFILE evidence as replay evidence and
    name any comparability gaps.
 

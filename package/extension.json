@@ -10,6 +10,7 @@
     {"kind": "string", "name": "otlp-map", "default": ""},
     {"kind": "integer", "name": "report-version", "default": 2},
     {"kind": "integer", "name": "min-latency-ms", "default": 5},
+    {"kind": "string", "name": "rank-by", "default": ""},
     {"kind": "string", "name": "profile-pair", "default": ""},
     {"kind": "boolean", "name": "normalize", "default": false},
     {"kind": "boolean", "name": "doctor", "default": false},

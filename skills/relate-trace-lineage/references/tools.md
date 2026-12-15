@@ -18,6 +18,7 @@ Use the explicit input format when reading OTLP.
 | Extract sanitized attempt records | `--normalize --input-format otlp-json --base run.otlp.json` |
 | Compare with saved PROFILE evidence | Add `--profile-pair pair.json` |
 | Use the v0.1 JSONL report contract | Add `--report-version 1` |
+| Rank increases (development build) | Add `--rank-by db_reads` to a version 2 JSON comparison |
 | Tune latency reporting | Add `--min-latency-ms N` (default 5; integer) |
 | Export a Playground graph (v0.2.1+) | Add `--graph`; optionally add `--graph-case CASE` |
 
@@ -172,6 +173,34 @@ signal. Concurrent spans can overlap. Treat elapsed run time, summed
 attempt time, and measured engine phase time as different measurements.
 Parent span IDs identify the parent of a span; their presence alone
 does not establish why the agent retried.
+
+## Rank increases
+
+To decide where to investigate first, choose one metric: `db_reads`,
+`attempts`, `failed_attempts`, `plan_cache_misses`, or `duration_ns`.
+Use the development build from this checkout. With the sample inputs:
+
+```sh
+relate run trace-lineage --database :memory: --rank-by db_reads \
+  --base tests/fixtures/synthetic-base.jsonl --head tests/fixtures/synthetic-head.jsonl \
+  > ranked.json
+jq '.groups as $groups | .ranking.items[] |
+    . as $item | $groups[$item.group_index] |
+    {case_id, tool_call, call_slot, query_shape, change: $item.delta}' ranked.json
+```
+
+The example ranks `case-a` (+10) before `case-b` (+9). Every item includes
+the base and head totals and their difference. Use its zero-based
+`group_index` in this report's `groups` array to find trace IDs and spans.
+Ties follow case, call, slot, and shape order. The unit is `count` or `ns`.
+Duration sums attempt spans; `--min-latency-ms` controls the warning
+signal only. A small increase can still appear in the ranking.
+
+Check `ranking.excluded` before interpreting an empty list. It lists group
+indexes for `unmatched` calls, `unmeasured` pairs (including incomplete
+attempt data), and `non_increasing` pairs. Only measured positive deltas
+are ranked. Use the flag with a version 2 JSON comparison, optionally
+including a PROFILE pair.
 
 ## Visualize a comparison
 

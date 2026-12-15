@@ -64,6 +64,22 @@ class TraceLineageTest(unittest.TestCase):
         self.assertEqual(len(arguments["text"].splitlines()), 1)
         self.assertEqual(arguments["text"], json.dumps(EXPECTED, separators=(",", ":")))
 
+    def test_ranking_keeps_equal_increases_and_excludes_decreases(self):
+        base, head = [], []
+        for index, (slot, reads) in enumerate((("z", 9), ("a", 9), ("down", 0), ("top", 12)), 1):
+            row = {**self.row, "call_slot": slot, "span_id": f"{index:016x}", "db_reads": 4}
+            base.append(row)
+            head.append({**row, "trace_id": "b" * 32, "db_reads": reads})
+        second = self.input.with_suffix(".head")
+        self.input.write_text("\n".join(map(json.dumps, base)))
+        second.write_text("\n".join(map(json.dumps, reversed(head))))
+        report = WALK({"base": str(self.input), "head": str(second), "rank-by": "db_reads"})
+        groups, ranking = report["groups"], report["ranking"]
+        self.assertEqual([(groups[item["group_index"]]["call_slot"], item["delta"])
+                          for item in ranking["items"]], [("top", 8), ("a", 5), ("z", 5)])
+        excluded, = ranking["excluded"]["non_increasing"]
+        self.assertEqual(groups[excluded]["call_slot"], "down")
+
     def test_report_is_deterministic_when_rows_are_reordered(self):
         lines = HEAD.read_text().splitlines()
         lines[0] = json.dumps({**json.loads(lines[0]), "arm": "head", "statement": PRIVATE})

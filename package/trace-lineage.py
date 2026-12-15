@@ -35,6 +35,7 @@ SIGNALS = (
     ("db_reads", "db_reads_up"),
     ("plan_cache_misses", "plan_cache_misses_up"),
 )
+RANK_METRICS = tuple(metric for metric, _ in SIGNALS)
 OTLP_PREFIX = "trace_lineage."
 OTLP_STRINGS = ("case", "tool_call", "query_shape", "plan_cache", "call_slot")
 OTLP_INTS = ("attempt", "db_reads", "parse_ns", "plan_ns", "execute_ns")
@@ -512,6 +513,28 @@ def compare(rows, report_version, min_latency_ns):
     return report
 
 
+def rank_increases(groups, metric):
+    """Reference the original comparison so every entry retains its span evidence."""
+    items = []
+    excluded = {"unmatched": [], "unmeasured": [], "non_increasing": []}
+    for index, group in enumerate(groups):
+        if group["status"] != "paired":
+            excluded["unmatched"].append(index)
+            continue
+        delta = group["deltas"][metric]
+        if delta is None:
+            excluded["unmeasured"].append(index)
+        elif delta <= 0:
+            excluded["non_increasing"].append(index)
+        else:
+            items.append({"group_index": index, "base": group["base"][metric],
+                          "head": group["head"][metric], "delta": delta})
+    # Stable sort keeps compare's deterministic case/call/slot/shape order for ties.
+    items.sort(key=lambda item: item["delta"], reverse=True)
+    return {"metric": metric, "unit": "ns" if metric == "duration_ns" else "count",
+            "items": items, "excluded": excluded}
+
+
 def read_profile(data):
     envelope = load_json(data)
     if not isinstance(envelope, dict) or "queryPlan" in envelope:
@@ -725,6 +748,7 @@ def walk(envelope):
     otlp_map = envelope.get("otlp-map", "")
     report_version = envelope.get("report-version", 2)
     min_latency_ms = envelope.get("min-latency-ms", 5)
+    rank_by = envelope.get("rank-by", "")
     profile_pair = envelope.get("profile-pair", "")
     normalize = envelope.get("normalize", False)
     doctor = envelope.get("doctor", False)
@@ -746,6 +770,10 @@ def walk(envelope):
         raise InvalidInput("--normalize must be boolean")
     if type(graph) is not bool or not isinstance(graph_case, str):
         raise InvalidInput("invalid --graph or --graph-case value")
+    if not isinstance(rank_by, str) or (rank_by and rank_by not in RANK_METRICS):
+        raise InvalidInput("--rank-by must be one of " + ", ".join(RANK_METRICS))
+    if rank_by and (doctor or normalize or graph or report_version != 2):
+        raise InvalidInput("--rank-by requires a version 2 JSON comparison")
     if graph and (normalize or report_version != 2):
         raise InvalidInput("--graph requires a comparison using report version 2")
     if graph_case:
@@ -780,6 +808,8 @@ def walk(envelope):
         raise InvalidInput("supply both --base and --head input paths")
     sources = ((arm, read(path)) for arm, path in zip(ARMS, (base, head)))
     report = compare(validate_rows(sources, report_version), report_version, min_latency_ms * 10**6)
+    if rank_by:
+        report["ranking"] = rank_increases(report["groups"], rank_by)
     if profile_pair:
         report["profile"] = profile_diff(profile_pair, report["groups"])
     return graph_cypher(report, graph_case) if graph else report
