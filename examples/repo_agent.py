@@ -43,7 +43,7 @@ def answer(ask, db, case, label, expected):
         "Choose a folder counting tool: tests or scripts. Reply with exactly one word. " + question)
     if choice not in QUESTIONS:
         raise ValueError("model did not select a supported tool")
-    with case.attempt(tool_call="count", query_shape="files.by_folder", attempt=1):
+    with case.attempt(tool_call="count", query_shape="files.by_folder", call_slot=choice, attempt=1):
         count, = db.execute(QUERY, (choice,)).fetchone()
     result, more_inputs, more_outputs = ask(
         f"{question} The {choice} tool returned {count}. Reply with the integer only.")
@@ -89,8 +89,7 @@ def run(ask, out):
                 pairs[label][arm] = f"{label}-{arm}.json"
                 save(out / pairs[label][arm], plan)
     save(out / "outcomes.json", outcomes)
-    # Do not pair plan replays for different tool arguments.
-    comparable = [pair for label, pair in pairs.items()
+    comparable = [dict(pair, call_slot=choices["base"][label]) for label, pair in pairs.items()
                   if choices["base"][label] == choices["head"][label]]
     if comparable:
         save(out / "profile-pair.json", comparable[0] if len(comparable) == 1 else {"pairs": comparable})

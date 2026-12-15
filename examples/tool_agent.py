@@ -124,7 +124,7 @@ def demo(db, out):
 
     db.cli("extension", "install", "trace-lineage", "--from", ROOT / "package")
     report = json.loads(db.cli("run", "trace-lineage", "--database", ":memory:",
-                               "--input-format", "otlp-json", "--base", out / "base.json",
+                               "--input-format", "otlp-json", "--diagnose", "--base", out / "base.json",
                                "--head", out / "head.json", "--profile-pair", out / "profile-pair.json"))
     group, = [g for g in report["groups"]
               if g["case_id"] == pair["case"] and g["call_slot"] == pair["call_slot"]]
@@ -132,7 +132,8 @@ def demo(db, out):
             or group["deltas"]["attempts"] != 1 or group["deltas"]["failed_attempts"] != 1
             or any(g["status"] != "paired" for g in report["groups"])):
         raise RuntimeError("unexpected retry evidence")
-    return {"policy": "scripted, no LLM", "database": "temporary Relate",
+    save(out / "report.json", report)
+    return {"report": "report.json", "policy": "scripted, no LLM", "database": "temporary Relate",
             "duration_ns": "client elapsed including CLI", "verified_totals": totals,
             "retry_case": pair["case"], "signals": group["signals"],
             "replay_same_tree": report["profile"]["tree_diff"]["same_tree"]}

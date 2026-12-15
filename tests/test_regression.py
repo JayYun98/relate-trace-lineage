@@ -106,6 +106,9 @@ class RegressionTests(unittest.TestCase):
         self.assertIn("db_reads", item["unmeasured"])
         self.assertIn("attempts_and_failures", item["checks"])
         self.assertIn("cache_miss", item["checks"])
+        self.assertEqual([(a["attempt"], a["status"], a["duration_ns"]) for a in item["attempts"]["head"]],
+                         [(1, "error", 4_000_000), (2, "ok", 18_000_000)])
+        self.assertNotIn("SYNTHETIC_", json.dumps(diagnosis))
         self.assertIn("plan_change", item["checks"])
         self.assertNotIn("more_reads", item["checks"])
         self.assertEqual(item["largest_phase_increase"], "execute_ns")
@@ -123,3 +126,31 @@ class RegressionTests(unittest.TestCase):
             self.assertEqual(group["status"], "paired")
             if group["case_id"] == "case-b":
                 self.assertEqual(item["checks"], ["more_reads"])
+
+    def test_replay_checks_do_not_turn_a_moved_scan_into_a_new_scan(self):
+        query = [[1, 0, 0, "SCAN hidden"]]
+        wrapped = [[1, 0, 0, "MATERIALIZE hidden"], [2, 1, 0, "SCAN hidden"]]
+        moved = self.plan("sqlite", query, wrapped)
+        self.assertEqual(EXT["replay_check"](moved), "plan_change")
+        self.assertEqual(EXT["replay_check"](self.plan(
+            "sqlite", [[1, 0, 0, "SEARCH hidden USING INDEX idx (x=?)"]], query)), "scan_change")
+
+    def test_divergent_model_tool_choices_are_not_comparable(self):
+        from examples.repo_agent import run
+        choices = iter(("tests", "scripts", "scripts", "scripts"))
+
+        def ask(question):
+            if question.startswith("Choose"):
+                return next(choices), 10, 1
+            count = question.split("returned ")[1].split(".")[0]
+            return count, 20, 1
+
+        result = run(ask, self.root)
+        self.assertEqual(result["exact_answers"], {"base": 2, "head": 1})
+        inputs = {key: str(self.root / (key + ".json")) for key in
+                  ("base", "head", "outcomes", "profile-pair")}
+        report = EXT["walk"]({**inputs, "input-format": "otlp-json", "diagnose": True})
+        self.assertEqual(report["diagnosis"]["unmatched"], 2)
+        self.assertEqual(report["profile"]["case_id"], "scripts")
+        self.assertEqual(report["outcomes"]["summary"]["quality_bps"]["delta"], -5000)
+        self.assertEqual(report["outcomes"]["summary"]["input_tokens"]["base"], 60)

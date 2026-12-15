@@ -180,6 +180,7 @@ def run_smoke(binary, github):
             item, = enriched["diagnosis"]["items"]
             assert item["group_index"] == 0 and "attempts_and_failures" in item["checks"]
             assert item["largest_phase_increase"] == "execute_ns"
+            assert [a["status"] for a in item["attempts"]["head"]] == ["error", "ok"]
             assert enriched["outcomes"]["summary"]["cost_usd_micros"]["delta"] == 450
             assert enriched["outcomes"]["summary"]["quality_bps"]["delta"] == -500
             assert enriched["groups"] == report["groups"]

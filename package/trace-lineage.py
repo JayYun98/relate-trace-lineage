@@ -703,6 +703,8 @@ def postgres_plan(data):
 
 
 def sqlite_operator(detail):
+    if re.fullmatch(r"SCAN (?:[0-9]+ )?CONSTANT ROWS?", detail):
+        return "ConstantRows"
     verb = detail.split(" ", 1)[0]
     if verb in ("SCAN", "SEARCH") and " " in detail:
         for token, kind in (("COVERING INDEX", "CoveringIndex"), ("INTEGER PRIMARY KEY", "PrimaryKey"),
@@ -1066,7 +1068,7 @@ GUIDANCE = {
     "failures": "Inspect the failing span and its parent for errors or timeouts.",
     "attempts": "Check retry limits and repeated tool invocations. Separate distinct calls with call slots.",
     "more_reads": "Hold parameters and data fixed. Compare access paths and rows visited in a saved plan.",
-    "scan_change": "A scan appeared in the replay. Check predicate selectivity and index eligibility on the same data.",
+    "scan_change": "The replay has more scan operators. Check selectivity and index eligibility on the same data.",
     "plan_change": "Compare the changed replay operators on identical inputs. Verify output equivalence separately.",
     "cache_miss": "Compare warm runs with stable parameters. Check plan reuse and query shape churn.",
     "parse_ns": "Check statement size and whether repeated parsing can be avoided.",
@@ -1081,14 +1083,17 @@ def replay_check(profile):
     if tree["same_tree"]:
         return None
     scans = {"Seq Scan", "Scan", "NodeByLabelScan", "AllNodesScan"}
-    for pair in tree["operators"]:
-        if ((pair["head"] or {}).get("operator_type") in scans
-                and (pair["base"] or {}).get("operator_type") not in scans):
-            return "scan_change"
-    return "plan_change"
+    base, head = (sum((pair[arm] or {}).get("operator_type") in scans
+                      for pair in tree["operators"]) for arm in ARMS)
+    return "scan_change" if head > base else "plan_change"
 
 
-def diagnose(report):
+def diagnose(report, rows=()):
+    attempts = {
+        (row["trace_id"], row["span_id"]): {
+            key: row.get(key) for key in ("attempt", "span_id", "status", "duration_ns", "plan_cache")
+        } for _, row in rows
+    }
     profiles = [report["profile"]] if "profile" in report else report.get("profiles", [])
     items = []
     unmatched = 0
@@ -1117,9 +1122,17 @@ def diagnose(report):
             phase = max(increases, key=delta.get, default=None)
             checks.append(phase or "duration")
         if checks:
-            items.append({"group_index": index, "checks": checks,
-                          "largest_phase_increase": phase,
-                          "unmeasured": [name for name, value in delta.items() if value is None]})
+            item = {"group_index": index, "checks": checks,
+                    "largest_phase_increase": phase,
+                    "unmeasured": [name for name, value in delta.items() if value is None]}
+            if attempts:
+                item["attempts"] = {}
+                for arm in ARMS:
+                    side = group[arm]
+                    item["attempts"][arm] = [
+                        attempts[side["trace_id"], span["span_id"]] for span in side["spans"]
+                    ]
+            items.append(item)
 
     def priority(item):
         group = report["groups"][item["group_index"]]
@@ -1357,8 +1370,10 @@ def walk(envelope):
     if not base or not head:
         raise InvalidInput("supply both --base and --head input paths")
     sources = ((arm, read(path)) for arm, path in zip(ARMS, (base, head)))
-    report = compare(validate_rows(sources, report_version, shards=shards),
-                     report_version, min_latency_ms * 10**6)
+    rows = validate_rows(sources, report_version, shards=shards)
+    if diagnosis:
+        rows = list(rows)
+    report = compare(rows, report_version, min_latency_ms * 10**6)
     if limits:
         report["policy"] = evaluate_policy(report, limits)
     if rank_by:
@@ -1368,7 +1383,7 @@ def walk(envelope):
     if outcomes:
         report["outcomes"] = compare_outcomes(report["groups"], load_json(read_file(outcomes)))
     if diagnosis:
-        report["diagnosis"] = diagnose(report)
+        report["diagnosis"] = diagnose(report, rows)
     return graph_cypher(report, graph_case) if graph else report
 
 
