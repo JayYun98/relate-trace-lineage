@@ -656,6 +656,102 @@ def read_profile(data):
     return operators
 
 
+PG_NODES = frozenset("""
+Result|ProjectSet|ModifyTable|Append|Merge Append|Recursive Union|BitmapAnd|BitmapOr|
+Seq Scan|Sample Scan|Index Scan|Index Only Scan|Bitmap Index Scan|Bitmap Heap Scan|
+Tid Scan|Tid Range Scan|Subquery Scan|Function Scan|Table Function Scan|Values Scan|
+CTE Scan|Named Tuplestore Scan|WorkTable Scan|Foreign Scan|Custom Scan|Nested Loop|
+Merge Join|Hash Join|Materialize|Memoize|Sort|Incremental Sort|Group|Aggregate|
+WindowAgg|Unique|Gather|Gather Merge|Hash|SetOp|LockRows|Limit
+""".replace("\n", "").split("|"))
+
+
+def postgres_plan(data):
+    plans = load_json(data)
+    if not isinstance(plans, list) or len(plans) != 1 or not isinstance(plans[0], dict):
+        raise InvalidInput("expected one PostgreSQL EXPLAIN ANALYZE JSON statement")
+    operators = {}
+
+    def visit(node, path):
+        if len(path) > MAX_PLAN_DEPTH or len(operators) >= MAX_PLAN_OPERATORS:
+            raise InvalidInput("PostgreSQL plan size or depth limit exceeded")
+        if not isinstance(node, dict):
+            raise InvalidInput("invalid PostgreSQL plan node")
+        kind = node.get("Node Type")
+        children = node.get("Plans", [])
+        if not isinstance(kind, str) or kind not in PG_NODES or not isinstance(children, list):
+            raise InvalidInput("unsupported PostgreSQL plan node")
+        rows = node.get("Actual Rows")
+        if type(rows) not in (int, float) or not 0 <= rows <= UINT64_MAX:
+            raise InvalidInput("expected PostgreSQL EXPLAIN ANALYZE with actual rows")
+        op = {"operator_type": kind, "rows_per_loop": rows,
+              "loops": uint(node.get("Actual Loops"), UINT64_MAX, "Actual Loops")}
+        if "Actual Total Time" in node:
+            ms = node["Actual Total Time"]
+            if type(ms) not in (int, float) or not 0 <= ms <= UINT64_MAX / 10**6:
+                raise InvalidInput("invalid PostgreSQL execution time")
+            op["time_ns_per_loop"] = round(ms * 10**6)
+        for field in ("Shared Read Blocks", "Shared Hit Blocks", "Temp Read Blocks", "Temp Written Blocks"):
+            if field in node:
+                op[field.lower().replace(" ", "_")] = uint(node[field], UINT64_MAX, field)
+        operators[path] = op
+        for index, child in enumerate(children):
+            visit(child, (*path, index))
+
+    visit(plans[0].get("Plan"), ())
+    return operators
+
+
+def sqlite_operator(detail):
+    verb = detail.split(" ", 1)[0]
+    if verb in ("SCAN", "SEARCH") and " " in detail:
+        for token, kind in (("COVERING INDEX", "CoveringIndex"), ("INTEGER PRIMARY KEY", "PrimaryKey"),
+                            ("VIRTUAL TABLE INDEX", "VirtualTable"), ("INDEX", "Index")):
+            if " " + token + " " in detail:
+                return verb.title() + kind
+        return verb.title()
+    for token, kind in (("USE TEMP B-TREE FOR ", "TempBTree"), ("CO-ROUTINE ", "Coroutine"),
+                        ("MATERIALIZE ", "Materialize"), ("SCALAR SUBQUERY ", "ScalarSubquery"),
+                        ("CORRELATED SCALAR SUBQUERY ", "CorrelatedSubquery"),
+                        ("MULTI-INDEX OR", "MultiIndexOr"), ("INDEX ", "IndexBranch")):
+        if detail.startswith(token):
+            return kind
+    raise InvalidInput("unsupported SQLite EXPLAIN QUERY PLAN detail")
+
+
+def sqlite_plan(data):
+    rows = load_json(data)
+    if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_PLAN_OPERATORS:
+        raise InvalidInput("expected SQLite EXPLAIN QUERY PLAN rows")
+    nodes, children, operators = {}, {}, {}
+    for row in rows:
+        if isinstance(row, dict):
+            row = [row.get(key) for key in ("id", "parent", "notused", "detail")]
+        if not isinstance(row, list) or len(row) != 4 or not isinstance(row[3], str):
+            raise InvalidInput("invalid SQLite plan row")
+        key, parent, _ = (uint(value, INT64_MAX, "SQLite plan field") for value in row[:3])
+        if not key or key in nodes:
+            raise InvalidInput("invalid or duplicate SQLite node ID")
+        nodes[key] = sqlite_operator(row[3])
+        children.setdefault(parent, []).append(key)
+
+    def visit(parent, path):
+        for index, key in enumerate(children.get(parent, ())):
+            if len(path) >= MAX_PLAN_DEPTH:
+                raise InvalidInput("SQLite plan depth limit exceeded")
+            child = (*path, index)
+            operators[child] = {"operator_type": nodes[key]}
+            visit(key, child)
+
+    visit(0, ())
+    if len(nodes) != len(operators):
+        raise InvalidInput("disconnected SQLite plan")
+    return operators
+
+
+PLAN_READERS = {"relate": read_profile, "postgresql": postgres_plan, "sqlite": sqlite_plan}
+
+
 def relative_opener(directory, directory_fd, label):
     def open_profile(path, flags):
         if os.path.isabs(path) or ".." in path.split(os.sep):
@@ -872,7 +968,7 @@ def attach_profiles(report, path):
         for index, pair in enumerate(pairs):
             try:
                 if not isinstance(pair, dict) or set(pair) - {
-                        "case", "tool_call", "call_slot", "query_shape", "base", "head"}:
+                        "case", "tool_call", "call_slot", "query_shape", "base", "head", "engine"}:
                     raise InvalidInput("unexpected PROFILE pair fields")
                 profile = profile_diff(pair, report["groups"], opener)
                 if any(same_group(profile, other) for other in profiles):
@@ -895,7 +991,12 @@ def profile_diff(pair, groups, opener):
         raise InvalidInput("PROFILE pair must select a paired group (including call_slot if used)")
     if any(not isinstance(pair.get(arm), str) or not pair[arm] for arm in ARMS):
         raise InvalidInput("expected base and head PROFILE paths")
-    base, head = (read_profile(read_file(pair[arm], opener)) for arm in ARMS)
+    engine = pair.get("engine", "relate")
+    if not isinstance(engine, str) or engine not in PLAN_READERS:
+        raise InvalidInput("expected relate, postgresql or sqlite plan engine")
+    if engine != "relate":
+        identity["engine"] = engine
+    base, head = (PLAN_READERS[engine](read_file(pair[arm], opener)) for arm in ARMS)
     operators = [
         {"path": path, "base": base.get(path), "head": head.get(path)}
         for path in sorted(base.keys() | head.keys())
