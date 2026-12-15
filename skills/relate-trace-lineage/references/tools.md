@@ -24,6 +24,7 @@ Use the explicit input format when reading OTLP.
 | Check repeatability (development build) | `--runs pairs.json` |
 | Apply CI limits (development build) | `--policy limits.json` |
 | Compare multiple PROFILE replays (development build) | `--profile-pair plans.json` |
+| Find failure and recovery boundaries (development build) | `--history --runs pairs.json --policy limits.json` |
 | Tune latency reporting | Add `--min-latency-ms N` (default 5; integer) |
 | Export a Playground graph (v0.2.1+) | Add `--graph`; optionally add `--graph-case CASE` |
 
@@ -315,6 +316,28 @@ the first entry. The report includes `profiles` in input order. The single
 object form still returns `profile`. The graph marks only attached groups.
 Labels identify the intended group; verify replay provenance separately.
 Use this with two traces, not a repeated-run manifest.
+
+## Locate a regression
+
+Put independent matched pairs in observation order, earliest first.
+Use equivalent baselines and a consistent workload. The manifest order,
+not the spelling of run IDs or file modification time, defines the history.
+
+```sh
+relate run trace-lineage --database :memory: --history --runs pairs.json --policy limits.json
+```
+
+Look up each `history` entry in `groups` by its zero-based `group_index`.
+For each metric the report gives the last confirmed pass before the first
+observed violation, any intervening inconclusive run IDs, the first failure,
+and the next measured pass. Missing boundaries are null. No observed failure
+means an empty gap list. A later relapse does not erase the first recovery.
+
+For example, pass → unknown → fail → pass identifies a failure at the
+third observation. The second observation cannot establish when it began.
+If the latest sample is missing, `current_state` remains `inconclusive`;
+`last_measured_run_id` and `last_measured_state` describe older evidence.
+The overall policy verdict still covers the entire set of observations.
 
 ## Visualize a comparison
 

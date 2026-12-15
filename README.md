@@ -19,6 +19,18 @@ If Relate already has a GitHub pin for an older release, review the new tag and
 Use `--re-approve` on the install command to accept the new release or
 `--approve <full-commit-sha>` to require the commit you reviewed.
 
+### Try the development commands
+
+From this checkout, use a temporary configuration to install the local
+package and its matching commands. The published v0.2.1 package does not
+include the development features.
+
+```sh
+export XDG_CONFIG_HOME="$(mktemp -d)"
+relate extension install trace-lineage --from "$PWD/package"
+relate run trace-lineage --help
+```
+
 ## Try it
 
 ```sh
@@ -57,6 +69,7 @@ after creating an index; they do not add DB read counts to the traces.
 | [Check repeatability](skills/relate-trace-lineage/references/tools.md#compare-repeated-runs) (development build) | `--runs pairs.json` |
 | [Apply CI limits](skills/relate-trace-lineage/references/tools.md#check-regression-limits) (development build) | `--policy limits.json` |
 | [Compare multiple PROFILE replays](skills/relate-trace-lineage/references/tools.md#attach-several-replay-plans) (development build) | `--profile-pair plans.json` |
+| [Find failure and recovery boundaries](skills/relate-trace-lineage/references/tools.md#locate-a-regression) (development build) | `--history --runs pairs.json --policy limits.json` |
 | Explore a comparison in Relate Playground | Add `--graph` and save the Cypher output |
 
 The [tool reference and how-to](skills/relate-trace-lineage/references/tools.md)

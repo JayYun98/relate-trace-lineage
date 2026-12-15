@@ -15,9 +15,12 @@ license: Apache-2.0
    [explicit mappings](references/tools.md#map-existing-otlp-exports).
    If the files are missing, use the capture recipe in
    [Tools and how-to](references/tools.md#capture-a-run).
-2. Check `relate --version`, `python3 --version`, and
+2. Check `relate run trace-lineage --help` for the requested flags.
+   If a development command is missing, use the matching checkout's local
+   package in an isolated config or explain which version is needed.
+   Check `relate --version`, `python3 --version`, and
    `relate extension list`. With permission to install the tool and network
-   access, install the pinned release if absent:
+   access, install this release for supported v0.2.1 features if absent:
 
    ```sh
    relate extension install trace-lineage --github JayYun98/relate-trace-lineage@v0.2.1
@@ -48,6 +51,8 @@ license: Apache-2.0
 **CI:** [Check regression limits](references/tools.md#check-regression-limits) and distinguish missing evidence from a passing check.
 
 **Several slow calls:** [Attach multiple PROFILE pairs](references/tools.md#attach-several-replay-plans) by exact labels and slot, then inspect each replay independently.
+
+**History:** [Locate the first observed failure and recovery](references/tools.md#locate-a-regression) in manifest order. Report gaps and distinguish the latest observation from the last measurement.
 
 **Visualization:** Follow [Visualize a comparison](references/tools.md#visualize-a-comparison)
 when the user asks to see the graph. Check `relate run trace-lineage --help`

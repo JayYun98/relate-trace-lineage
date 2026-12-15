@@ -821,6 +821,44 @@ def evaluate_policy(report, limits):
     return {"verdict": verdict, "max_delta": limits, "evaluations": evaluations}
 
 
+def regression_history(evaluations):
+    series = {}
+    for entry in evaluations:
+        key = entry["group_index"], entry["metric"]
+        series.setdefault(key, []).append(entry)
+
+    history = []
+    for (index, metric), observations in series.items():
+        previous_pass = failure = recovery = last_measured = None
+        gaps = []
+        for observation in observations:
+            status, run_id = observation["status"], observation["run_id"]
+            if status == "inconclusive":
+                if failure is None:
+                    gaps.append(run_id)
+                continue
+            last_measured = observation
+            if failure is None:
+                if status == "fail":
+                    failure = run_id
+                else:
+                    previous_pass = run_id
+                    gaps.clear()
+            elif status == "pass" and recovery is None:
+                recovery = run_id
+        history.append({
+            "group_index": index, "metric": metric,
+            "last_pass_before_failure": previous_pass if failure else None,
+            "gap_run_ids": gaps if failure else [],
+            "first_failure": failure, "first_recovery": recovery,
+            "current_run_id": observations[-1]["run_id"],
+            "current_state": observations[-1]["status"],
+            "last_measured_run_id": last_measured["run_id"] if last_measured else None,
+            "last_measured_state": last_measured["status"] if last_measured else None,
+        })
+    return history
+
+
 def attach_profiles(report, path):
     spec = load_json(read_file(path))
     with manifest_files(path, "pair") as opener:
@@ -1029,6 +1067,9 @@ def walk(envelope):
     runs = envelope.get("runs", "")
     if not isinstance(runs, str):
         raise InvalidInput("--runs requires a manifest path")
+    history = envelope.get("history", False)
+    if type(history) is not bool or (history and (not runs or not limits)):
+        raise InvalidInput("--history requires --runs and --policy")
     if runs:
         if (input_format != "jsonl" or report_version != 2 or base or head or shards
                 or doctor or normalize or timeline or graph or profile_pair or rank_by):
@@ -1036,6 +1077,8 @@ def walk(envelope):
         report = run_comparison(runs)
         if limits:
             report["policy"] = evaluate_policy(report, limits)
+        if history:
+            report["history"] = regression_history(report["policy"]["evaluations"])
         return report
     mapping = read_otlp_map(otlp_map) if otlp_map else DEFAULT_OTLP_MAP
 
