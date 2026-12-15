@@ -31,6 +31,10 @@ relate run trace-lineage --database :memory: --input-format otlp-json \
   --profile-pair tests/fixtures/v02/profile-pair.json
 ```
 
+In development builds, set a stable `call_slot` for repeated tool calls with
+the same name so the report shows which call changed. See
+[how to label repeated calls](skills/relate-trace-lineage/references/tools.md#distinguish-calls-that-share-a-name).
+
 The example finds one more attempt, failure, and plan cache miss. The
 sum of attempt durations grows from 8 to 22 ms. DB reads are unknown.
 The attached PROFILE files show a label scan replaced by an index seek.

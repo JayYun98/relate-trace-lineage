@@ -40,7 +40,7 @@ The diagnostic returns JSON even when it identifies a problem. Read
 `status`; a successful command exit only means the diagnostic ran.
 
 - `single_input`: this file has valid attempts; supply the other run to check pairing.
-- `ready`: every group matches by case, tool call, and query shape.
+- `ready`: every group matches by case, tool call, call slot (if used), and query shape.
 - `partial`: at least one group matches. Check the counts for each unmatched side.
 - `unpairable`: a run has no attempts or no group matches.
 - `invalid`: an input or the pair violates the comparison format. See `issues` for the affected side and next action.
@@ -74,6 +74,7 @@ time; the adapter cannot infer stable case and query labels from raw text.
 | `trace_lineage.role` | string | Required marker: `db.attempt` |
 | `trace_lineage.case` | string | Stable case label across runs |
 | `trace_lineage.tool_call` | string | Stable call label within the case |
+| `trace_lineage.call_slot` | string | Stable workload step for a repeated call name; optional |
 | `trace_lineage.query_shape` | string | Stable normalized query label |
 | `trace_lineage.attempt` | integer | Ordinal within a case and tool call, starting at 1 |
 | `trace_lineage.db_reads` | integer | Optional measured work count; omit if unavailable |
@@ -87,18 +88,33 @@ Use local files; this command does not collect spans or connect to Tempo.
 ### Normalized JSONL
 
 One object per line. Required keys: `case`, `tool_call`, `query_shape`,
-`trace_id`, `span_id`, `attempt`. Optional: `parent_span_id`, `duration_ns`,
+`trace_id`, `span_id`, `attempt`. Optional: `call_slot`, `parent_span_id`, `duration_ns`,
 `parse_ns`, `plan_ns`, `execute_ns`, `db_reads`, `status` (`ok`/`error`),
 `plan_cache`, and `arm` (`base` or `head`, if supplied). Use null or omit an
 unmeasured value. Labels use up to 64 ASCII letters, digits, dots,
 underscores, or hyphens; query shapes use lowercase. IDs use nonzero
 lowercase hex (32 trace digits, 16 span digits). Use one distinct trace
 per case and arm, unique span IDs within a trace, and unique attempt
-ordinals per tool call and trace across its query shapes.
+ordinals per logical call and trace across its query shapes.
+
+### Distinguish calls that share a name
+
+In development builds with call slots, give each logical call a stable
+`call_slot` (OTLP: `trace_lineage.call_slot`). For example, two calls to
+`lookup` in one case could use slots `lookup-account` and `lookup-owner`.
+Both can start at attempt 1; keep the slot on retries of the same call.
+Choose slots from the workload definition. Do not use generated span IDs,
+timestamps, or observed execution order as slots.
+
+For each case and tool name within a run, every attempt must either have a
+slot or omit it. A slot only matches an identical slot in the other run.
+If one run has slots and the other omits them, those calls are unmatched.
+The version 1 report accepts only input without slots. Doctor uses the same
+matching keys as version 2, whose groups include `call_slot` when supplied.
 
 ## Interpret a comparison
 
-Read `groups` by case, tool call, and query shape. In report version 2,
+Read `groups` by case, tool call, query shape, and call slot if present. In report version 2,
 `signals` names independent increases in attempts, failures, duration,
 database reads, and plan-cache misses. Deltas are head minus base.
 Optional totals are null when any attempt lacks that measurement. A
@@ -147,7 +163,8 @@ relate query --database ./candidate.rl --read-only --mode envelope \
   'PROFILE MATCH (n:Item) WHERE n.id = 42 RETURN n.id AS id' > head.profile.json
 ```
 
-Write `pair.json` with the group's exact labels. Use relative capture paths under the pair file's directory. Use only files
+Write `pair.json` with the group's exact labels and include `call_slot` if
+the group uses one. Use relative capture paths under the pair file's directory. Use only files
 you want the tool to read.
 
 ```json

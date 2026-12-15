@@ -158,6 +158,13 @@ class TraceLineageV02Test(unittest.TestCase):
             with self.subTest(keys=tuple(bad_flags)):
                 self.reject({**flags, **bad_flags}, "--normalize requires")
 
+    def test_otlp_call_slot_rejects_invalid_labels(self):
+        record = span("base")
+        record["attributes"].append(attr("call_slot", "invalid label"))
+        self.base.write_text(json.dumps(export(record)))
+        flags = {"base": str(self.base), "input-format": "otlp-json", "normalize": True}
+        self.reject(flags, "invalid call_slot identifier")
+
     def test_invalid_otlp_and_combinations_are_sanitized(self):
         self.head.write_text(json.dumps(export(span("head"))))
         clean = span("base")

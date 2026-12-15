@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from smoke_call_slots import smoke_call_slots
+
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
 V02 = FIXTURES / "v02"
@@ -165,6 +167,7 @@ def run_smoke(binary, github):
 
         if not github:
             smoke_doctor(trace, scratch, base, head)
+            smoke_call_slots(cli, trace, scratch)
 
         extracted = []
         for arm, path in (("base", base), ("head", head)):

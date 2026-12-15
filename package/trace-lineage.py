@@ -36,9 +36,10 @@ SIGNALS = (
     ("plan_cache_misses", "plan_cache_misses_up"),
 )
 OTLP_PREFIX = "trace_lineage."
-OTLP_STRINGS = ("case", "tool_call", "query_shape", "plan_cache")
+OTLP_STRINGS = ("case", "tool_call", "query_shape", "plan_cache", "call_slot")
 OTLP_INTS = ("attempt", "db_reads", "parse_ns", "plan_ns", "execute_ns")
 OPERATOR_TYPE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\([A-Za-z][A-Za-z0-9_]*\))?")
+IDENTIFIER_ALIASES = {"parent_span_id": "span_id", "call_slot": "tool_call"}
 IDENTIFIERS = {
     "case": r"[A-Za-z0-9_.-]{1,64}",
     "tool_call": r"[A-Za-z0-9_.-]{1,64}",
@@ -46,7 +47,8 @@ IDENTIFIERS = {
     "trace_id": r"[a-f0-9]{32}",
     "span_id": r"[a-f0-9]{16}",
 }
-GROUP_KEY = ("case_id", "tool_call", "query_shape")
+GROUP_FIELDS = ("case_id", "tool_call", "query_shape")
+GROUP_KEY = (*GROUP_FIELDS, "call_slot")
 
 
 class InvalidInput(Exception):
@@ -139,7 +141,7 @@ def uint(value, maximum, label, *, decimal_string=False):
 
 
 def identifier(key, value):
-    pattern = IDENTIFIERS["span_id" if key == "parent_span_id" else key]
+    pattern = IDENTIFIERS[IDENTIFIER_ALIASES.get(key, key)]
     if not isinstance(value, str) or not re.fullmatch(pattern, value):
         raise InvalidInput(f"invalid {key} identifier")
     return value
@@ -227,7 +229,7 @@ def read_otlp(path):
 
 def validate_rows(sources, report_version):
     count, spans, ordinals = 0, set(), set()
-    trace_roots, root_traces = {}, {}
+    trace_roots, root_traces, slot_modes = {}, {}, {}
     for arm, events in sources:
         for event in events:
             count += 1
@@ -238,6 +240,14 @@ def validate_rows(sources, report_version):
             if event.get("arm", arm) != arm:
                 raise InvalidInput("row arm conflicts with input flag")
             row = {key: identifier(key, event.get(key)) for key in IDENTIFIERS}
+            if "call_slot" in event:
+                if report_version == 1:
+                    raise InvalidInput("call_slot requires report version 2")
+                row["call_slot"] = identifier("call_slot", event["call_slot"])
+            call = arm, row["case"], row["tool_call"]
+            slotted = "call_slot" in row
+            if slot_modes.setdefault(call, slotted) != slotted:
+                raise InvalidInput("mixed slotted and unslotted attempts for a tool call")
             trace_id, span_id = row["trace_id"], row["span_id"]
             if trace_id == "0" * 32 or span_id == "0" * 16:
                 raise InvalidInput("zero trace or span ID")
@@ -268,7 +278,7 @@ def validate_rows(sources, report_version):
                         row[field] = value
 
             span = trace_id, span_id
-            ordinal = trace_id, row["tool_call"], attempt
+            ordinal = trace_id, row["tool_call"], row.get("call_slot"), attempt
             root = arm, row["case"]
             if span in spans or ordinal in ordinals:
                 raise InvalidInput("duplicate span or attempt ordinal")
@@ -278,6 +288,14 @@ def validate_rows(sources, report_version):
             spans.add(span)
             ordinals.add(ordinal)
             yield arm, row
+
+
+def group_key(row):
+    return row["case"], row["tool_call"], row.get("call_slot", ""), row["query_shape"]
+
+
+def same_group(left, right):
+    return all(left.get(field) == right.get(field) for field in GROUP_KEY)
 
 
 def inspect_sources(sources):
@@ -307,9 +325,7 @@ def inspect_sources(sources):
                     "next": "Supply a nonempty export for this run.",
                 })
         rows_by_arm[arm] = rows
-        groups = groups_by_arm[arm] = {
-            (row["case"], row["tool_call"], row["query_shape"]) for row in rows
-        }
+        groups = groups_by_arm[arm] = {group_key(row) for row in rows}
         report["inputs"][arm] = {
             "status": "valid" if rows else "empty", "attempts": len(rows),
             "groups": len(groups), "measured": {
@@ -346,7 +362,7 @@ def inspect_sources(sources):
             report["issues"].append({
                 "arm": "pair",
                 "detail": "some groups have no match" if matched else "no groups match",
-                "next": "Check workload identity and stable labels before interpreting the comparison.",
+                "next": "Check the workload, stable labels, and call slots before interpreting the comparison.",
             })
     return report
 
@@ -367,7 +383,7 @@ def total_delta(base, head, field):
 def compare(rows, report_version, min_latency_ns):
     groups, calls = {}, {arm: set() for arm in ARMS}
     for arm, row in rows:
-        key = row["case"], row["tool_call"], row["query_shape"]
+        key = group_key(row)
         sides = groups.setdefault(key, {})
         if arm not in sides:
             sides[arm] = {"trace_id": row["trace_id"], "attempts": 0, "db_reads": 0}
@@ -387,15 +403,16 @@ def compare(rows, report_version, min_latency_ns):
                 "attempt": row["attempt"], "span_id": row["span_id"],
                 "parent_span_id": row.get("parent_span_id"),
             })
-        calls[arm].add(key[:2])
+        calls[arm].add(key[:3])
 
-    cases = {arm: {case for case, _ in calls[arm]} for arm in ARMS}
+    cases = {arm: {key[0] for key in calls[arm]} for arm in ARMS}
     missing_cases = {
         "base": sorted(cases["head"] - cases["base"]),
         "head": sorted(cases["base"] - cases["head"]),
     }
     comparisons = []
     for key, sides in sorted(groups.items()):
+        case, tool_call, slot, shape = key
         base, head = (sides.get(arm) for arm in ARMS)
         attempt_delta = total_delta(base, head, "attempts")
         db_reads_delta = total_delta(base, head, "db_reads")
@@ -405,13 +422,16 @@ def compare(rows, report_version, min_latency_ns):
         else:
             present, missing = ARMS if base is not None else ARMS[::-1]
             status = f"{present}_only"
-            shape_changed = key[:2] in calls[missing]
+            shape_changed = key[:3] in calls[missing]
         group = {
-            **dict(zip(GROUP_KEY, key)), "status": status, "shape_changed": shape_changed,
+            "case_id": case, "tool_call": tool_call, "query_shape": shape,
+            "status": status, "shape_changed": shape_changed,
             "base": base, "head": head, "attempt_delta": attempt_delta,
             "db_reads_delta": db_reads_delta,
             "regression": db_reads_delta is not None and db_reads_delta > 0 and attempt_delta > 0,
         }
+        if slot:
+            group["call_slot"] = slot
         if report_version == 2:
             for side in sides.values():
                 side["spans"].sort(key=lambda span: span["attempt"])
@@ -507,11 +527,12 @@ def profile_diff(path, groups):
     if not isinstance(pair, dict):
         raise InvalidInput("expected a PROFILE pair object")
     fields = ("case", "tool_call", "query_shape")
-    key = tuple(identifier(field, pair.get(field)) for field in fields)
-    identity = dict(zip(GROUP_KEY, key))
-    if not any(group["status"] == "paired" and all(group[k] == v for k, v in identity.items())
-               for group in groups):
-        raise InvalidInput("PROFILE pair must select a paired group")
+    identity = {target: identifier(field, pair.get(field))
+                for field, target in zip(fields, GROUP_FIELDS)}
+    if "call_slot" in pair:
+        identity["call_slot"] = identifier("call_slot", pair["call_slot"])
+    if not any(group["status"] == "paired" and same_group(group, identity) for group in groups):
+        raise InvalidInput("PROFILE pair must select a paired group (including call_slot if used)")
     if any(not isinstance(pair.get(arm), str) or not pair[arm] for arm in ARMS):
         raise InvalidInput("expected base and head PROFILE paths")
     directory = os.path.realpath(os.path.dirname(path) or ".")
@@ -560,9 +581,13 @@ def graph_cypher(report, case):
     profile = report.get("profile")
     entries = []
     for group in groups:
-        comparison = {key: group[key] for key in (*GROUP_KEY, "status", "shape_changed", "signals")}
-        comparison.update(name=group["query_shape"], **graph_metrics(group["deltas"] or {}, "_delta"))
-        if profile and all(profile[key] == group[key] for key in GROUP_KEY):
+        comparison = {key: group[key] for key in (*GROUP_KEY, "status", "shape_changed", "signals")
+                      if key in group}
+        name = group["query_shape"]
+        if "call_slot" in group:
+            name = f"{name} [{group['call_slot']}]"
+        comparison.update(name=name, **graph_metrics(group["deltas"] or {}, "_delta"))
+        if profile and same_group(profile, group):
             comparison["profile_tree_changed"] = not profile["tree_diff"]["same_tree"]
         arms = [
             {"name": arm, **graph_metrics(group[arm])}

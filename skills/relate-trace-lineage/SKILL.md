@@ -26,7 +26,9 @@ license: Apache-2.0
    Run the matching command in [Tools and how-to](references/tools.md#tool-list)
    with `--database :memory:`. Confirm a version 2 JSON report for a normal
    comparison. For saved PROFILE evidence, use the paired-plan recipe.
-4. Report the case, tool call, and query shape for each change. Show retry,
+4. Report the case, tool call, query shape, and call slot if present. If an
+   export contains repeated calls with one name, use [stable call slots](references/tools.md#distinguish-calls-that-share-a-name).
+   Show retry,
    failure, latency, cache, and measured DB work changes separately. Call
    missing data unknown. Report PROFILE evidence as replay evidence and
    name any comparability gaps.
