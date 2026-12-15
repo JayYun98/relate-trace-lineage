@@ -21,8 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
 V02 = FIXTURES / "v02"
 VERSION = json.loads((ROOT / "package" / "extension.json").read_text())["version"]
-PUBLIC_VERSION = "0.2.1"
-RELEASE = f"JayYun98/relate-trace-lineage@v{PUBLIC_VERSION}"
+RELEASE = f"JayYun98/relate-trace-lineage@v{VERSION}"
 
 
 def smoke_doctor(trace, scratch, base, head):
@@ -136,7 +135,7 @@ def run_smoke(binary, github):
         else:
             cli("extension", "check", ROOT / "package")
             print(cli("extension", "install", "trace-lineage", "--from", ROOT / "package").strip())
-        assert f"trace-lineage {PUBLIC_VERSION if github else VERSION}" in cli("extension", "list")
+        assert f"trace-lineage {VERSION}" in cli("extension", "list")
 
         def trace(*flags, store=":memory:"):
             out = cli("run", "trace-lineage", "--database", store, *flags)
@@ -173,28 +172,27 @@ def run_smoke(binary, github):
         assert [json.loads(line) for line in rows.splitlines()] == [{"value": 42}]
         print("OTLP compare and real PROFILE evidence match; existing store unchanged")
 
-        if not github:
-            enriched = trace("--input-format", "otlp-json", "--base", base, "--head", head,
-                             "--diagnose", "--outcomes", FIXTURES / "outcomes.json",
-                             "--profile-pair", V02 / "profile-pair.json")
-            item, = enriched["diagnosis"]["items"]
-            assert item["group_index"] == 0 and "attempts_and_failures" in item["checks"]
-            assert item["largest_phase_increase"] == "execute_ns"
-            assert [a["status"] for a in item["attempts"]["head"]] == ["error", "ok"]
-            assert enriched["outcomes"]["summary"]["cost_usd_micros"]["delta"] == 450
-            assert enriched["outcomes"]["summary"]["quality_bps"]["delta"] == -500
-            assert enriched["groups"] == report["groups"]
-            print("diagnosis connects failed attempts, phase increases and per-case outcomes")
-            smoke_doctor(trace, scratch, base, head)
-            smoke_call_slots(cli, trace, scratch)
-            smoke_otlp_map(trace, scratch)
-            smoke_ranking(trace, FIXTURES)
-            smoke_timeline(trace, scratch, base, head)
-            smoke_history(trace, scratch)
-            smoke_profiles(cli, trace, scratch, FIXTURES)
-            smoke_policy(trace, scratch, FIXTURES)
-            smoke_runs(trace, scratch)
-            smoke_shards(trace, scratch, FIXTURES)
+        enriched = trace("--input-format", "otlp-json", "--base", base, "--head", head,
+                         "--diagnose", "--outcomes", FIXTURES / "outcomes.json",
+                         "--profile-pair", V02 / "profile-pair.json")
+        item, = enriched["diagnosis"]["items"]
+        assert item["group_index"] == 0 and "attempts_and_failures" in item["checks"]
+        assert item["largest_phase_increase"] == "execute_ns"
+        assert [a["status"] for a in item["attempts"]["head"]] == ["error", "ok"]
+        assert enriched["outcomes"]["summary"]["cost_usd_micros"]["delta"] == 450
+        assert enriched["outcomes"]["summary"]["quality_bps"]["delta"] == -500
+        assert enriched["groups"] == report["groups"]
+        print("diagnosis connects failed attempts, phase increases and per-case outcomes")
+        smoke_doctor(trace, scratch, base, head)
+        smoke_call_slots(cli, trace, scratch)
+        smoke_otlp_map(trace, scratch)
+        smoke_ranking(trace, FIXTURES)
+        smoke_timeline(trace, scratch, base, head)
+        smoke_history(trace, scratch)
+        smoke_profiles(cli, trace, scratch, FIXTURES)
+        smoke_policy(trace, scratch, FIXTURES)
+        smoke_runs(trace, scratch)
+        smoke_shards(trace, scratch, FIXTURES)
 
         extracted = []
         for arm, path in (("base", base), ("head", head)):

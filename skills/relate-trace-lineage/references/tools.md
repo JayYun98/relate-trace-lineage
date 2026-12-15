@@ -6,28 +6,29 @@ Run companion tools from the matching checkout or tools archive.
 
 ## Tool list
 
+These commands target [v0.3.0](https://github.com/JayYun98/relate-trace-lineage/releases/tag/v0.3.0).
 Set `--database :memory:` so the host uses an isolated in-memory store.
 Use the explicit input format when reading OTLP.
 
 | Task | Flags after `relate run trace-lineage --database :memory:` |
 | --- | --- |
-| Check input readiness (development build) | `--doctor --base run.jsonl`, or also add `--head` |
+| Check input readiness | `--doctor --base run.jsonl`, or also add `--head` |
 | Compare normalized attempts | `--base before.jsonl --head after.jsonl` |
 | Compare OpenTelemetry exports | `--input-format otlp-json --base before.otlp.json --head after.otlp.json` |
-| Use existing export attributes (development build) | Add `--otlp-map map.json` to OTLP doctor, normalize, or compare |
+| Use existing export attributes | Add `--otlp-map map.json` to OTLP doctor, normalize, or compare |
 | Extract sanitized attempt records | `--normalize --input-format otlp-json --base run.otlp.json` |
 | Compare with saved PROFILE evidence | Add `--profile-pair pair.json` |
 | Use the v0.1 JSONL report contract | Add `--report-version 1` |
-| Inspect overlapping attempts (development build) | `--timeline --input-format otlp-json --base run.json`, optionally `--head other.json` |
-| Rank increases (development build) | Add `--rank-by db_reads` to a version 2 JSON comparison |
-| Combine files from one run (development build) | `--shards --base before.json --head after.json` |
-| Check repeatability (development build) | `--runs pairs.json` |
-| Apply CI limits (development build) | `--policy limits.json` |
-| Compare multiple PROFILE replays (development build) | `--profile-pair plans.json` |
-| Find failure and recovery boundaries (development build) | `--history --runs pairs.json --policy limits.json` |
-| Suggest checks for measured changes (development) | [`--diagnose`](#investigate-a-call) |
-| Compare token use, cost and quality (development) | [`--outcomes outcomes.json`](#compare-case-outcomes) |
-| Compare PostgreSQL or SQLite plans (development) | [`--profile-pair pair.json` with engine](#compare-postgresql-or-sqlite-plans) |
+| Inspect overlapping attempts | `--timeline --input-format otlp-json --base run.json`, optionally `--head other.json` |
+| Rank increases | Add `--rank-by db_reads` to a version 2 JSON comparison |
+| Combine files from one run | `--shards --base before.json --head after.json` |
+| Check repeatability | `--runs pairs.json` |
+| Apply CI limits | `--policy limits.json` |
+| Compare multiple PROFILE replays | `--profile-pair plans.json` |
+| Find failure and recovery boundaries | `--history --runs pairs.json --policy limits.json` |
+| Suggest checks for measured changes | [`--diagnose`](#investigate-a-call) |
+| Compare token use, cost and quality | [`--outcomes outcomes.json`](#compare-case-outcomes) |
+| Compare PostgreSQL or SQLite plans | [`--profile-pair pair.json` with engine](#compare-postgresql-or-sqlite-plans) |
 | Tune latency reporting | Add `--min-latency-ms N` (default 5; integer) |
 | Export a Playground graph (v0.2.1+) | Add `--graph`; optionally add `--graph-case CASE` |
 
@@ -109,7 +110,7 @@ as JSONL, and compare the two JSONL files.
 
 ## Capture without a collector
 
-Use the development checkout or extracted tools archive as your Python import
+Use the v0.3.0 checkout or extracted tools archive as your Python import
 root. You can also copy `scripts/trace_capture.py` into a Python application.
 Wrap only the client operation you want to time:
 
@@ -264,7 +265,7 @@ ordinals per logical call and trace across its query shapes.
 
 ### Distinguish calls that share a name
 
-In development builds with call slots, give each logical call a stable
+Give each logical call a stable
 `call_slot` (OTLP: `trace_lineage.call_slot`). For example, two calls to
 `lookup` in one case could use slots `lookup-account` and `lookup-owner`.
 Both can start at attempt 1; keep the slot on retries of the same call.
@@ -297,7 +298,7 @@ does not establish why the agent retried.
 
 To decide where to investigate first, choose one metric: `db_reads`,
 `attempts`, `failed_attempts`, `plan_cache_misses`, or `duration_ns`.
-Use the development build from this checkout. With the sample inputs:
+With the sample inputs:
 
 ```sh
 relate run trace-lineage --database :memory: --rank-by db_reads \
@@ -325,8 +326,7 @@ including a PROFILE pair.
 
 Use the original OTLP export. Normalized JSONL keeps durations but omits
 timestamps. Add `--otlp-map map.json` if your export uses custom attributes.
-For one run, supply only `--base`. To inspect two runs with the development
-build, use:
+For one run, supply only `--base`. To inspect two runs, use:
 
 ```sh
 relate run trace-lineage --database :memory: --timeline --input-format otlp-json \
@@ -399,7 +399,7 @@ missing required measurements make the result inconclusive. Only a fully
 measured comparison within limits passes. Each repetition is evaluated
 individually. Inspect `policy.evaluations` by run ID and zero-based group index.
 
-The extension emits JSON for all verdicts. From the development checkout,
+The extension emits JSON for all verdicts. From the v0.3.0 checkout,
 use the matching script for a CI exit status:
 
 ```sh
@@ -475,8 +475,7 @@ the script creates nodes when run.
 
 ## Compare PostgreSQL or SQLite plans
 
-Add `engine` to each [PROFILE pair](#attach-a-profile-pair) in the development
-build. Both files in a pair must use the same engine and capture method:
+Add `engine` to each [PROFILE pair](#attach-a-profile-pair). Both files in a pair must use the same engine and capture method:
 
 ```json
 {"case":"case-a","tool_call":"lookup","query_shape":"item.lookup",
@@ -503,7 +502,7 @@ keep them local. Reports omit raw predicates, relation names and index names.
 
 ## Rank large files
 
-Use the standalone script from the development checkout or tools archive when
+Use the standalone script from the v0.3.0 checkout or tools archive when
 normalized JSONL exceeds the extension's limits:
 
 ```sh

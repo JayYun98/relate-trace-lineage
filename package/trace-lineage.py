@@ -15,7 +15,7 @@ import sys
 
 PROTOCOL_VERSION = "2025-06-18"
 NAME = "trace-lineage"
-VERSION = "0.3.0-dev.2"
+VERSION = "0.3.0"
 ARMS = ("base", "head")
 MAX_INPUT_BYTES = 4 * 1024**2
 MAX_ROWS = 5000

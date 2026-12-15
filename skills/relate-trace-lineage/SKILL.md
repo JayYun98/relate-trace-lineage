@@ -15,16 +15,16 @@ license: Apache-2.0
    [explicit mappings](references/tools.md#map-existing-otlp-exports).
    If no traces exist, [wrap Python calls without a collector](references/tools.md#capture-without-a-collector)
    or use the [OTLP recipe](references/tools.md#capture-a-run).
-   Companion scripts and the offline viewer require the matching checkout or tools archive.
+   Companion scripts and the offline viewer require the matching checkout or [tools archive](https://github.com/JayYun98/relate-trace-lineage/releases/download/v0.3.0/trace-lineage-tools-0.3.0.tar.gz).
 2. Check `relate run trace-lineage --help` for the requested flags.
-   If a development command is missing, use the matching checkout's local
+   If a v0.3.0 command is missing, use the matching checkout's local
    package in an isolated config or explain which version is needed.
    Check `relate --version`, `python3 --version`, and
    `relate extension list`. With permission to install the tool and network
-   access, install this release for supported v0.2.1 features if absent:
+   access, install v0.3.0 if the extension is absent:
 
    ```sh
-   relate extension install trace-lineage --github JayYun98/relate-trace-lineage@v0.2.1
+   relate extension install trace-lineage --github JayYun98/relate-trace-lineage@v0.3.0
    ```
 
    If an older pin is installed, surface the pin change for review. Use an
@@ -45,7 +45,7 @@ license: Apache-2.0
    missing data unknown. Report PROFILE evidence as replay evidence and
    name any comparability gaps.
 
-**Investigation:** With the development build, add [`--diagnose`](references/tools.md#investigate-a-call).
+**Investigation:** Add [`--diagnose`](references/tools.md#investigate-a-call).
 Cite the attempt status and measurements before suggesting a change. Distinguish
 a [PostgreSQL or SQLite plan](references/tools.md#compare-postgresql-or-sqlite-plans)
 from live trace evidence. Verify answers separately.

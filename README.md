@@ -16,7 +16,7 @@ and does not query your database. The optional examples run real local queries.
 checkout. Its synthetic example includes a failed attempt, a successful retry
 and a plan change. No installation is needed to explore the example.
 
-[Capture a run](#capture-and-compare-a-real-database-call) · [Released CLI](#quickstart) · [Development tools](#development-tools) · [Agent setup](#agent-setup) · [Playground](#visualize-a-comparison-in-relate-playground)
+[Capture a run](#capture-and-compare-a-real-database-call) · [Install](#quickstart) · [Regression analysis](#regression-analysis) · [Agent setup](#agent-setup) · [Playground](#visualize-a-comparison-in-relate-playground)
 
 ## Why did the lookup spend 14 ms more in database attempts?
 
@@ -49,15 +49,15 @@ flowchart TD
     F --> G
     P["Saved PROFILE replays"] -.->|Optional plan comparison| G
     G --> H["Choose a call to investigate"]
-    G --> I["Check CI limits in the development build"]
+    G --> I["Check CI limits"]
 ```
 
 ## Capture and compare a real database call
 
-These tools are in the **0.3.0-dev.2 checkout**. The published v0.2.1 release
-has the [comparison and graph commands](#quickstart).
+Download the [v0.3.0 tools archive](https://github.com/JayYun98/relate-trace-lineage/releases/download/v0.3.0/trace-lineage-tools-0.3.0.tar.gz)
+and extract it into a new directory, or use the [tagged checkout](#quickstart).
 
-From the checkout root, with Python 3.9+ and an extension-capable `relate`
+From that directory, with Python 3.9+ and an extension-capable `relate`
 on your path, run:
 
 ```sh
@@ -85,18 +85,23 @@ example will vary.
 
 ## Quickstart
 
-You need Python 3 and a Relate CLI build with extension support (tested
-with v1.6.0). To reproduce the example with the [v0.2.1 release](https://github.com/JayYun98/relate-trace-lineage/releases/tag/v0.2.1):
+You need Python 3.9+ and a Relate CLI build with extension support (tested
+with v1.6.0). Install the [v0.3.0 release](https://github.com/JayYun98/relate-trace-lineage/releases/tag/v0.3.0):
 
 ```sh
-relate extension install trace-lineage --github JayYun98/relate-trace-lineage@v0.2.1
+relate extension install trace-lineage --github JayYun98/relate-trace-lineage@v0.3.0
 relate extension list
+relate run trace-lineage --help
+```
 
-git clone --branch v0.2.1 https://github.com/JayYun98/relate-trace-lineage.git
+For the examples, use the extracted tools archive or clone the release:
+
+```sh
+git clone --branch v0.3.0 https://github.com/JayYun98/relate-trace-lineage.git
 cd relate-trace-lineage
 ```
 
-If you already have a checkout, run the following command from its root.
+Run the following command from the checkout or tools directory.
 The fixtures include both traces and the saved plans, so you can try it
 without a live database.
 
@@ -130,17 +135,10 @@ See the [capture recipe and field types](skills/relate-trace-lineage/references/
 - **Inspect a plan:** [attach a saved PROFILE pair](skills/relate-trace-lineage/references/tools.md#attach-a-profile-pair)
   for a matched group. Keep the replay inputs and graph data comparable.
 
-## Development tools
+## Regression analysis
 
-The following examples use **v0.3.0-dev.2**. From the development checkout,
-install the local package in a temporary configuration in a separate shell.
-The v0.2.1 checkout above contains the released commands only.
-
-```sh
-export XDG_CONFIG_HOME="$(mktemp -d)"
-relate extension install trace-lineage --from "$PWD/package"
-relate run trace-lineage --help
-```
+Use the [v0.3.0 extension](#quickstart) and run the examples from the
+matching checkout or tools directory.
 
 ### Investigate a regression with agent outcomes
 
@@ -235,12 +233,11 @@ the released skill with Codex, run this from your agent project's root:
 
 ```sh
 gh skill install JayYun98/relate-trace-lineage relate-trace-lineage \
-  --pin v0.2.1 --agent codex --scope project
+  --pin v0.3.0 --agent codex --scope project
 ```
 
-For the development commands, copy the entire `skills/relate-trace-lineage`
-directory from this checkout into your project's `.agents/skills/` directory.
-Use the matching local extension in the agent's shell.
+Install the [extension](#quickstart) in the agent’s shell as well. The
+[tools archive](https://github.com/JayYun98/relate-trace-lineage/releases/download/v0.3.0/trace-lineage-tools-0.3.0.tar.gz) includes the capture helper, viewer, and large-file ranker.
 
 Try asking your agent:
 
@@ -296,12 +293,19 @@ flowchart TD
 
 ## Develop the package
 
+To try a local build, run these commands from a source checkout in a separate shell:
+
 ```sh
+export XDG_CONFIG_HOME="$(mktemp -d)"
+relate extension install trace-lineage --from "$PWD/package"
+relate run trace-lineage --help
 python3 -B -m unittest discover -s tests -v
 python3 -B tests/smoke_relate.py --relate relate
 gh skill publish --dry-run
 ./build-assets.sh
 ```
+
+To check the published tag, run `python3 -B tests/smoke_relate.py --relate relate --github`.
 
 The build writes four Relate archives for macOS and Linux (amd64 and
 arm64) plus a skill archive and a companion tools archive. Extract the tools

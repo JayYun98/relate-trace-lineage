@@ -1,7 +1,7 @@
 {
   "kind": "command",
   "name": "trace-lineage",
-  "version": "0.3.0-dev.2",
+  "version": "0.3.0",
   "protocol": "2025-06-18",
   "flags": [
     {"kind": "string", "name": "base", "default": ""},
