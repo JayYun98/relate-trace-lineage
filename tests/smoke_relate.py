@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 from smoke_call_slots import smoke_call_slots
+from smoke_otlp_map import smoke_otlp_map
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -168,6 +169,7 @@ def run_smoke(binary, github):
         if not github:
             smoke_doctor(trace, scratch, base, head)
             smoke_call_slots(cli, trace, scratch)
+            smoke_otlp_map(trace, scratch)
 
         extracted = []
         for arm, path in (("base", base), ("head", head)):

@@ -38,6 +38,17 @@ SIGNALS = (
 OTLP_PREFIX = "trace_lineage."
 OTLP_STRINGS = ("case", "tool_call", "query_shape", "plan_cache", "call_slot")
 OTLP_INTS = ("attempt", "db_reads", "parse_ns", "plan_ns", "execute_ns")
+OTLP_REQUIRED = ("case", "tool_call", "query_shape", "attempt")
+OTLP_KINDS = {**dict.fromkeys(OTLP_STRINGS, "stringValue"),
+              **dict.fromkeys(OTLP_INTS, "intValue")}
+DEFAULT_OTLP_MAP = (
+    OTLP_PREFIX + "role", "db.attempt", {OTLP_PREFIX + field: field for field in OTLP_KINDS},
+)
+OTLP_META_TOKEN = re.compile(r"[A-Za-z0-9_.-]{1,128}")
+OTLP_CONTENT_FIELDS = frozenset((
+    "db.query.text", "db.statement", "exception.message", "gen_ai.tool.call.arguments",
+    "gen_ai.tool.call.result", "gen_ai.input.messages", "gen_ai.output.messages",
+))
 OPERATOR_TYPE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\([A-Za-z][A-Za-z0-9_]*\))?")
 IDENTIFIER_ALIASES = {"parent_span_id": "span_id", "call_slot": "tool_call"}
 IDENTIFIERS = {
@@ -55,8 +66,10 @@ class InvalidInput(Exception):
     pass
 
 
-class NoMarkedAttempts(InvalidInput):
-    pass
+class NoSelectedAttempts(InvalidInput):
+    def __init__(self, detail, next_step):
+        super().__init__(detail)
+        self.next_step = next_step
 
 
 class ProtocolError(Exception):
@@ -147,32 +160,66 @@ def identifier(key, value):
     return value
 
 
-def otlp_row(span):
+def metadata_token(value):
+    return isinstance(value, str) and OTLP_META_TOKEN.fullmatch(value) is not None
+
+
+def is_content_attribute(key):
+    key = key.lower()
+    return key in OTLP_CONTENT_FIELDS or key.startswith("db.query.parameter.")
+
+
+def read_otlp_map(path):
+    spec = load_json(read_file(path))
+    if not isinstance(spec, dict) or set(spec) != {"select", "attributes"}:
+        raise InvalidInput("OTLP map requires select and attributes objects")
+    select, attributes = spec["select"], spec["attributes"]
+    if (not isinstance(select, dict) or set(select) != {"attribute", "equals"}
+            or not all(metadata_token(v) for v in select.values())):
+        raise InvalidInput("OTLP map select requires an attribute and an exact string token")
+    if not isinstance(attributes, dict) or attributes.keys() - OTLP_KINDS.keys():
+        raise InvalidInput("OTLP map attributes must map supported comparison fields")
+    target_by_source = {}
+    for field in OTLP_REQUIRED:
+        if field not in attributes:
+            raise InvalidInput(f"OTLP map missing required field {field}")
+    for field, source in attributes.items():
+        if not metadata_token(source):
+            raise InvalidInput(f"invalid OTLP map source for {field}")
+        if source in target_by_source:
+            raise InvalidInput("OTLP map source attributes must be unique")
+        if is_content_attribute(source):
+            raise InvalidInput(f"OTLP map source for {field} must contain metadata, not raw content")
+        target_by_source[source] = field
+    selector = select["attribute"]
+    if is_content_attribute(selector):
+        raise InvalidInput("OTLP map selector must use metadata, not raw content")
+    return selector, select["equals"], target_by_source
+
+
+def otlp_row(span, mapping):
     attributes = span.get("attributes", [])
     if not isinstance(attributes, list):
         raise InvalidInput("invalid OTLP span attributes")
-    roles = [
+    selector, expected, target_by_source = mapping
+    selections = [
         attr.get("value") for attr in attributes
-        if isinstance(attr, dict) and attr.get("key") == OTLP_PREFIX + "role"
+        if isinstance(attr, dict) and attr.get("key") == selector
     ]
-    if not any(isinstance(role, dict) and role.get("stringValue") == "db.attempt"
-               for role in roles):
+    if not any(isinstance(value, dict) and value.get("stringValue") == expected
+               for value in selections):
         return None
-    if roles != [{"stringValue": "db.attempt"}]:
-        raise InvalidInput("invalid or duplicate OTLP role attribute")
+    if selections != [{"stringValue": expected}]:
+        label = "role" if mapping is DEFAULT_OTLP_MAP else "selector"
+        raise InvalidInput(f"invalid or duplicate OTLP {label} attribute")
 
     row = {}
     for attr in attributes:
         key = attr.get("key") if isinstance(attr, dict) else None
-        if not isinstance(key, str) or not key.startswith(OTLP_PREFIX):
+        field = target_by_source.get(key) if isinstance(key, str) else None
+        if field is None:
             continue
-        field = key[len(OTLP_PREFIX):]
-        if field in OTLP_STRINGS:
-            kind = "stringValue"
-        elif field in OTLP_INTS:
-            kind = "intValue"
-        else:
-            continue
+        kind = OTLP_KINDS[field]
         value = attr.get("value")
         if field in row or not isinstance(value, dict) or set(value) != {kind}:
             raise InvalidInput(f"invalid or duplicate OTLP {field} attribute")
@@ -182,6 +229,10 @@ def otlp_row(span):
         elif not isinstance(value, str):
             raise InvalidInput(f"invalid OTLP {field} attribute")
         row[field] = value
+    if mapping is not DEFAULT_OTLP_MAP:
+        for field in OTLP_REQUIRED:
+            if field not in row:
+                raise InvalidInput(f"selected OTLP span is missing mapped {field} attribute")
 
     for source, field in (("traceId", "trace_id"), ("spanId", "span_id"),
                           ("parentSpanId", "parent_span_id")):
@@ -211,7 +262,7 @@ def otlp_row(span):
     return row
 
 
-def read_otlp(path):
+def read_otlp(path, mapping=DEFAULT_OTLP_MAP):
     found = False
     for envelope in otlp_envelopes(read_file(path)):
         if not isinstance(envelope, dict):
@@ -219,12 +270,20 @@ def read_otlp(path):
         for resource in otlp_objects(envelope, "resourceSpans", required=True):
             for scope in otlp_objects(resource, "scopeSpans"):
                 for span in otlp_objects(scope, "spans"):
-                    row = otlp_row(span)
+                    row = otlp_row(span, mapping)
                     if row is not None:
                         found = True
                         yield row
+    if not found and mapping is DEFAULT_OTLP_MAP:
+        raise NoSelectedAttempts(
+            "no OTLP spans with trace_lineage.role=db.attempt",
+            "Export marked spans with stable labels, or provide an explicit --otlp-map.",
+        )
     if not found:
-        raise NoMarkedAttempts("no OTLP spans with trace_lineage.role=db.attempt")
+        raise NoSelectedAttempts(
+            "no OTLP spans matched the configured selector",
+            "Check the map's select.attribute and select.equals against the export.",
+        )
 
 
 def validate_rows(sources, report_version):
@@ -305,11 +364,11 @@ def inspect_sources(sources):
     for arm, source in sources:
         try:
             rows = [row for _, row in validate_rows(((arm, source),), 2)]
-        except NoMarkedAttempts as error:
+        except NoSelectedAttempts as error:
             rows = []
             report["issues"].append({
                 "arm": arm, "detail": str(error),
-                "next": "Export spans marked trace_lineage.role=db.attempt with stable labels.",
+                "next": error.next_step,
             })
         except InvalidInput as error:
             report["inputs"][arm] = {"status": "invalid"}
@@ -663,6 +722,7 @@ class Client:
 
 def walk(envelope):
     input_format = envelope.get("input-format", "jsonl")
+    otlp_map = envelope.get("otlp-map", "")
     report_version = envelope.get("report-version", 2)
     min_latency_ms = envelope.get("min-latency-ms", 5)
     profile_pair = envelope.get("profile-pair", "")
@@ -672,6 +732,8 @@ def walk(envelope):
     graph_case = envelope.get("graph-case", "")
     if input_format not in ("jsonl", "otlp-json"):
         raise InvalidInput("--input-format must be jsonl or otlp-json")
+    if not isinstance(otlp_map, str) or (otlp_map and input_format != "otlp-json"):
+        raise InvalidInput("--otlp-map requires a file path and --input-format otlp-json")
     if type(report_version) is not int or report_version not in (1, 2):
         raise InvalidInput("--report-version must be 1 or 2")
     if type(min_latency_ms) is not int or min_latency_ms < 0:
@@ -693,7 +755,11 @@ def walk(envelope):
     if any(not isinstance(envelope.get(arm, ""), str) for arm in ARMS):
         raise InvalidInput("--base and --head must be file paths")
     base, head = (envelope.get(arm, "") for arm in ARMS)
-    read = read_jsonl if input_format == "jsonl" else read_otlp
+    mapping = read_otlp_map(otlp_map) if otlp_map else DEFAULT_OTLP_MAP
+
+    def read(path):
+        return read_jsonl(path) if input_format == "jsonl" else read_otlp(path, mapping)
+
     if doctor:
         if not base or normalize or graph or profile_pair or report_version != 2:
             raise InvalidInput("--doctor requires --base and cannot be combined with "
@@ -706,7 +772,7 @@ def walk(envelope):
             raise InvalidInput("--normalize requires --input-format otlp-json, --base and report version 2"
                                " without --head or --profile-pair")
         return {"schema_version": 2, "rows": [
-            row for _, row in validate_rows((("base", read_otlp(base)),), report_version)
+            row for _, row in validate_rows((("base", read(base)),), report_version)
         ]}
     if report_version == 1 and (input_format != "jsonl" or profile_pair):
         raise InvalidInput("--report-version 1 requires JSONL without --profile-pair")

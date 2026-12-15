@@ -7,6 +7,7 @@
     {"kind": "string", "name": "base", "default": ""},
     {"kind": "string", "name": "head", "default": ""},
     {"kind": "string", "name": "input-format", "default": "jsonl"},
+    {"kind": "string", "name": "otlp-map", "default": ""},
     {"kind": "integer", "name": "report-version", "default": 2},
     {"kind": "integer", "name": "min-latency-ms", "default": 5},
     {"kind": "string", "name": "profile-pair", "default": ""},

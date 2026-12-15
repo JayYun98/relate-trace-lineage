@@ -7,8 +7,10 @@ license: Apache-2.0
 # Relate Trace Lineage
 
 1. Pair the baseline and candidate files from the same workload. Identify
-   their format: sanitized attempt JSONL or OTLP JSON with marked database
-   attempt spans. If the files are missing, use the capture recipe in
+   their format: sanitized attempt JSONL or OTLP JSON with database attempt
+   spans. For existing OTLP attributes, see
+   [explicit mappings](references/tools.md#map-existing-otlp-exports).
+   If the files are missing, use the capture recipe in
    [Tools and how-to](references/tools.md#capture-a-run).
 2. Check `relate --version`, `python3 --version`, and
    `relate extension list`. With permission to install the tool and network

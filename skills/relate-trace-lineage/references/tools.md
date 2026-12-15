@@ -14,6 +14,7 @@ Use the explicit input format when reading OTLP.
 | Check input readiness (development build) | `--doctor --base run.jsonl`, or also add `--head` |
 | Compare normalized attempts | `--base before.jsonl --head after.jsonl` |
 | Compare OpenTelemetry exports | `--input-format otlp-json --base before.otlp.json --head after.otlp.json` |
+| Use existing export attributes (development build) | Add `--otlp-map map.json` to OTLP doctor, normalize, or compare |
 | Extract sanitized attempt records | `--normalize --input-format otlp-json --base run.otlp.json` |
 | Compare with saved PROFILE evidence | Add `--profile-pair pair.json` |
 | Use the v0.1 JSONL report contract | Add `--report-version 1` |
@@ -51,6 +52,49 @@ A matching group is only a label match; confirm the workload stayed comparable.
 If `--doctor` is unavailable in the installed release, use `--normalize`
 for a single marked OTLP export.
 
+## Map existing OTLP exports
+
+If your spans already carry stable case, call, query shape, and attempt
+metadata under other attribute names, you can use them without editing the
+export. Create a local mapping file. For example:
+
+```json
+{
+  "select": {"attribute": "app.span.type", "equals": "database-attempt"},
+  "attributes": {
+    "case": "app.case",
+    "tool_call": "app.tool",
+    "query_shape": "app.query.shape",
+    "attempt": "app.retry.ordinal",
+    "call_slot": "app.workload.step",
+    "db_reads": "app.db.reads"
+  }
+}
+```
+
+```sh
+relate run trace-lineage --database :memory: --doctor \
+  --input-format otlp-json --otlp-map map.json --base before.otlp.json --head after.otlp.json
+```
+
+Use a selector key and exact, case-sensitive OTLP `stringValue` that
+identifies DB attempt spans. Keys and selector values allow 1–128 ASCII
+letters, digits, dots, underscores, or hyphens. Map the four required fields
+shown above. Only map optional fields that you measure. The table below gives
+supported field types (string or integer); an `intValue` may use OTLP's
+decimal string encoding. Native span IDs, timestamps, and status are still
+read from the span.
+
+Map only safe metadata. Query text, tool arguments, and output do not belong
+in labels or selectors. A selected span missing a required field or carrying
+duplicate or incorrectly typed mapped attributes invalidates its input. An
+optional field absent from a selected span stays unknown.
+
+The map replaces the standard marker and attribute names for that command.
+The same map applies to both files. If the runs use different conventions,
+normalize each separately with the appropriate map, save the normalized rows
+as JSONL, and compare the two JSONL files.
+
 ## Capture a run
 
 Use the same stable case, tool call, and query shape labels in each run.
@@ -67,7 +111,8 @@ The adapter looks in `resourceSpans[].scopeSpans[].spans[]`. It selects only
 spans with the attribute `trace_lineage.role = "db.attempt"` and uses an
 allowlist. Other spans, raw query text, parameters, status messages, and
 result rows are not copied. If none are marked, add the labels at capture
-time; the adapter cannot infer stable case and query labels from raw text.
+time; the adapter cannot infer stable case and query labels from raw text. If the
+labels already exist under other span attributes, use the explicit map above.
 
 | OTLP span attribute | Type | Meaning |
 | --- | --- | --- |
